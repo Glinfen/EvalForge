@@ -1,0 +1,1 @@
+{"schema_version":"1.0","task_id":"stub-agent-task","status":"completed","outcome":"completed","runtime_condition":"ended","error_category":null,"error":null,"report":{"summary":"stub CLI completion; no model called","input_tokens":null,"output_tokens":null,"cost_usd":null,"cost_status":"unknown"}}

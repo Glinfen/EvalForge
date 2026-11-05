@@ -1,0 +1,144 @@
+name: ${ACP_COMPOSE_PROJECT:-agent-control-plane}
+
+x-app-environment: &app-environment
+  ACP_ENV: production
+  ACP_DATABASE_URL: ${ACP_DATABASE_URL:?Set the database URL in .env}
+  ACP_API_TOKEN: ${ACP_API_TOKEN:?Set the administrator token in .env}
+  ACP_DATA_ROOT: ${ACP_DATA_ROOT:?Set an existing absolute server data root}
+  ACP_DEPLOYMENT_ID: ${ACP_DEPLOYMENT_ID:-mvp}
+  ACP_REAL_RUNS_ENABLED: ${ACP_REAL_RUNS_ENABLED:-false}
+
+x-app: &app
+  networks: [backend]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  labels:
+    acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:18.0-bookworm@sha256:3f55f8895c4ed50603e2fbdfc72fffeeaba3173321fee5cb825bbbeb30d9d854
+    environment:
+      POSTGRES_USER: acp
+      POSTGRES_DB: acp
+      POSTGRES_PASSWORD: ${ACP_POSTGRES_PASSWORD:?Set the database password in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [backend]
+    labels:
+      acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U acp -d acp"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  migrate:
+    <<: *app
+    image: ${ACP_API_IMAGE:-acp-api:mvp}
+    profiles: [ops]
+    entrypoint: [migrate]
+    environment:
+      ACP_DATABASE_URL: ${ACP_DATABASE_URL:?Set the database URL in .env}
+    restart: "no"
+
+  seed:
+    <<: *app
+    image: ${ACP_API_IMAGE:-acp-api:mvp}
+    profiles: [ops]
+    entrypoint: [seed]
+    environment:
+      ACP_DATABASE_URL: ${ACP_DATABASE_URL:?Set the database URL in .env}
+      ACP_RUNNER_IMAGE: ${ACP_RUNNER_IMAGE:?Set the fixed runner image ID after building}
+    restart: "no"
+
+  api:
+    <<: *app
+    # A published port needs a non-internal bridge on Docker Engine 29.
+    # Only API joins it; database and Worker remain on the internal backend.
+    networks: [backend, ingress]
+    image: ${ACP_API_IMAGE:-acp-api:mvp}
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    environment:
+      <<: *app-environment
+      ACP_LISTEN_ADDR: 0.0.0.0:8080
+    ports:
+      - "127.0.0.1:${ACP_API_PORT:-18080}:8080"
+    volumes:
+      - type: bind
+        source: ${ACP_DATA_ROOT:?Set a data root}
+        target: ${ACP_DATA_ROOT:?Set a data root}
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, healthcheck]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+    stop_grace_period: 15s
+
+  worker:
+    <<: *app
+    image: ${ACP_WORKER_IMAGE:-acp-worker:mvp}
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    # Optional provider secrets go only to Worker. Never pass the project .env
+    # wholesale to API/seed/runner or put provider values in Compose arguments.
+    env_file:
+      - path: ${ACP_WORKER_ENV_FILE:-.env.worker}
+        required: false
+    environment:
+      <<: *app-environment
+      ACP_DOCKER_DATA_ROOT: ${ACP_DATA_ROOT:?Set a data root}
+      ACP_RUNNER_IMAGE: ${ACP_RUNNER_IMAGE:?Set the fixed runner image ID}
+      ACP_WORKER_CONCURRENCY: ${ACP_WORKER_CONCURRENCY:-2}
+      ACP_RUNNER_CREDENTIAL_ENVS: ${ACP_RUNNER_CREDENTIAL_ENVS:-}
+    group_add:
+      - "${ACP_DOCKER_GID:?Set the host Docker socket group ID}"
+    volumes:
+      - type: bind
+        source: ${ACP_DATA_ROOT:?Set a data root}
+        target: ${ACP_DATA_ROOT:?Set a data root}
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=16m"]
+    restart: unless-stopped
+    stop_grace_period: 55s
+
+  runner-image:
+    image: ${ACP_RUNNER_BUILD_IMAGE:-acp-runner:mvp}
+    profiles: [build]
+    build:
+      context: .
+      dockerfile: docker/runner.Dockerfile
+    entrypoint: [python, -c, "print('Build-only image: Worker launches attempt containers')"]
+    network_mode: none
+
+networks:
+  ingress:
+    labels:
+      acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}
+  backend:
+    internal: true
+    labels:
+      acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}
+volumes:
+  pgdata:
+    labels:
+      acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}

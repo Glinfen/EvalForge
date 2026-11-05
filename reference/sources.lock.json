@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "researched_on": "2026-11-04",
+  "timezone": "Asia/Shanghai",
+  "checkouts": [
+    {
+      "name": "river",
+      "url": "https://github.com/riverqueue/river.git",
+      "tag": "v0.51.0",
+      "commit": "69c0b4502af6676797c18b5226e6fe2912ff9a3a",
+      "license": "MPL-2.0",
+      "decision": "adopt",
+      "path": "reference/river"
+    },
+    {
+      "name": "asynq",
+      "url": "https://github.com/hibiken/asynq.git",
+      "tag": "v0.26.0",
+      "commit": "d704b68a426d1d3a6c707f9661d29296e1350775",
+      "license": "MIT",
+      "decision": "comparison_only",
+      "path": "reference/asynq"
+    },
+    {
+      "name": "huma",
+      "url": "https://github.com/danielgtaylor/huma.git",
+      "tag": "v2.40.0",
+      "commit": "4035252faa654165f8f3407dfcec90c5daa9d8d4",
+      "license": "MIT",
+      "decision": "adopt",
+      "path": "reference/huma"
+    }
+  ],
+  "planned_dependencies": {
+    "go_toolchain": "go1.26.6",
+    "gin": "v1.12.0",
+    "huma": "v2.40.0",
+    "pgx": "v5.11.0",
+    "river": "v0.51.0",
+    "riverpgxv5": "v0.51.0",
+    "goose": "v3.29.0",
+    "postgres_major": 18
+  },
+  "dependency_validation": "Source manifests inspected; joint build not yet executed. Image digests to be locked in TASK-01.",
+  "patchloop": {
+    "path": "D:\\codes\\git\\coding agent",
+    "observed_git_head": "7a9e3ecbd74388da69549111e83b68c73b5122e3",
+    "worktree_status": "unverified: git status returned fatal: this operation must be run in a work tree",
+    "files": [
+      {
+        "path": "src/patchloop/cli.py",
+        "sha256": "e2ed46e04b958b1ec729dd28f065d9a3e45bb4f80152ba102f63fc19edaeca30"
+      },
+      {
+        "path": "src/patchloop/domain.py",
+        "sha256": "be96e894c44755090344c95bb581223f0f1a3aad14b3394c169867b1c09a38e2"
+      },
+      {
+        "path": "src/patchloop/evaluation/coding.py",
+        "sha256": "956109053eb59c431c234c4f23d07a78bfda03375df77262e355c2ab2e7fd9f6"
+      },
+      {
+        "path": "src/patchloop/evaluation/manifest.py",
+        "sha256": "ce677ac37278821f79b9316779a526c5a40ba860bc62b567fa52ee8f89f16477"
+      },
+      {
+        "path": "benchmarks/coding_tasks.json",
+        "sha256": "e09c46f396f6e6fb1f36af836d6de3df799aea6ef720b849bfeca813f731c873"
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "8289d2442059cc65b398deca04a3fed1acc5cbb7e0d8acdb74396961574737a4"
+      }
+    ],
+    "fixture_validation": {
+      "suite_id": "patchloop-coding-v1",
+      "matched": 6,
+      "total": 6,
+      "hidden_tests": 0,
+      "method": "Existing load_coding_manifest and repository_tree_sha256; read-only; no task execution"
+    }
+  }
+}

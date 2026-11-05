@@ -1,0 +1,66 @@
+name: Offline MVP verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      ACP_PATCHLOOP_SOURCE_URL: ${{ vars.ACP_PATCHLOOP_SOURCE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare isolated server-style workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          workspace="/data/agent-control-plane/ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sudo mkdir -p "$workspace"
+          sudo chown "$USER:$(id -gn)" "$workspace"
+          cp -a "$GITHUB_WORKSPACE/." "$workspace/"
+          echo "ACP_CI_WORKSPACE=$workspace" >> "$GITHUB_ENV"
+      - name: Import the exact reviewed dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ACP_CI_WORKSPACE"
+          mkdir -p build
+          python3 scripts/source_bundle.py import
+      - name: Build pinned images and cache Go modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ACP_CI_WORKSPACE"
+          docker build -f docker/verification.Dockerfile -t acp-verification:mvp .
+          docker build -f docker/runner.Dockerfile -t acp-runner:mvp .
+          docker build -f docker/api.Dockerfile -t acp-api:mvp .
+          docker build -f docker/worker.Dockerfile -t acp-worker:mvp .
+          mkdir -p build/go-cache build/go-build-cache
+          docker run --rm -v "$PWD:/src" -v "$PWD/build/go-cache:/go" -w /src acp-verification:mvp go mod download
+          echo "ACP_TEST_RUNNER_IMAGE=$(docker image inspect --format '{{.Id}}' acp-runner:mvp)" >> "$GITHUB_ENV"
+      - name: Run unit, race, database, runner and fault checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ACP_CI_WORKSPACE"
+          python3 scripts/run_offline.py 2>&1 | tee build/offline-verification.log
+      - name: Verify Compose, HTTP client and persisted history
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ACP_CI_WORKSPACE"
+          python3 scripts/verify_deployment.py 2>&1 | tee build/deployment-verification.log
+          python3 scripts/record_mvp_build.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-evidence
+          path: |
+            ${{ env.ACP_CI_WORKSPACE }}/build/*verification.log
+            ${{ env.ACP_CI_WORKSPACE }}/build/acceptance/**/*.json
+            ${{ env.ACP_CI_WORKSPACE }}/build/acceptance/**/*.csv
+            ${{ env.ACP_CI_WORKSPACE }}/build/acceptance/**/*.log
+            ${{ env.ACP_CI_WORKSPACE }}/docker/mvp-build.lock.json
+          if-no-files-found: ignore

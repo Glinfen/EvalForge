@@ -1,0 +1,42 @@
+# Local instructions and development documents.
+AGENTS.md
+/docs/
+
+# Only the source fingerprints are required by the build preparation script.
+/reference/*
+!/reference/sources.lock.json
+
+# Local secrets must not enter version control.
+.env
+.env.*
+!.env.example
+
+# Generated builds, verification records and runtime data.
+build/
+dist/
+/bin/
+/data/
+/logs/
+/output/
+/outputs/
+/artifacts/
+/backups/
+/docker/*build.lock.json
+*.log
+*.dump
+*.exe
+*.test
+/coverage*
+.coverage
+.coverage.*
+htmlcov/
+
+# Python environments, installation metadata and caches.
+.venv/
+*.egg-info/
+uv-cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

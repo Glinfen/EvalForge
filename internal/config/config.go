@@ -1,0 +1,115 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+)
+
+type Config struct {
+	Environment         string
+	DatabaseURL         string
+	APIToken            string
+	DataRoot            string
+	DockerDataRoot      string
+	DeploymentID        string
+	CredentialAllowlist string
+	RunnerImage         string
+	WorkerConcurrency   int
+	RealRunsEnabled     bool
+	ListenAddr          string
+}
+
+var ImageID = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|[^\s]+@sha256:[0-9a-f]{64})$`)
+var DeploymentID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
+
+func Load(role string) (Config, error) {
+	c := Config{Environment: env("ACP_ENV", "production"), DatabaseURL: os.Getenv("ACP_DATABASE_URL"),
+		APIToken: os.Getenv("ACP_API_TOKEN"), DataRoot: os.Getenv("ACP_DATA_ROOT"),
+		RunnerImage: os.Getenv("ACP_RUNNER_IMAGE"), ListenAddr: env("ACP_LISTEN_ADDR", "127.0.0.1:8080")}
+	c.DeploymentID = env("ACP_DEPLOYMENT_ID", "mvp")
+	c.DockerDataRoot = env("ACP_DOCKER_DATA_ROOT", c.DataRoot)
+	c.CredentialAllowlist = env("ACP_RUNNER_CREDENTIAL_ENVS", "")
+	var err error
+	c.WorkerConcurrency, err = strconv.Atoi(env("ACP_WORKER_CONCURRENCY", "2"))
+	if err != nil {
+		return Config{}, errors.New("ACP_WORKER_CONCURRENCY must be an integer")
+	}
+	c.RealRunsEnabled, err = strconv.ParseBool(env("ACP_REAL_RUNS_ENABLED", "false"))
+	if err != nil {
+		return Config{}, errors.New("ACP_REAL_RUNS_ENABLED must be a boolean")
+	}
+	return c, c.Validate(role)
+}
+
+func (c Config) Validate(role string) error {
+	if c.Environment != "production" && c.Environment != "development" && c.Environment != "test" {
+		return errors.New("ACP_ENV must be production, development or test")
+	}
+	if c.DatabaseURL == "" {
+		return errors.New("ACP_DATABASE_URL is required")
+	}
+	if c.WorkerConcurrency < 1 || c.WorkerConcurrency > 64 {
+		return errors.New("ACP_WORKER_CONCURRENCY must be between 1 and 64")
+	}
+	if role == "migrate" {
+		return nil
+	}
+	if role == "seed" {
+		if !ImageID.MatchString(c.RunnerImage) {
+			return errors.New("ACP_RUNNER_IMAGE must be a fixed image ID or digest")
+		}
+		return nil
+	}
+	if role != "api" && role != "worker" {
+		return errors.New("unknown process role")
+	}
+	if !DeploymentID.MatchString(c.DeploymentID) {
+		return errors.New("ACP_DEPLOYMENT_ID must be a stable lowercase deployment identifier")
+	}
+	if c.Environment == "production" && (c.APIToken == "" || c.APIToken == "CHANGE_ME") {
+		return errors.New("ACP_API_TOKEN is required in production")
+	}
+	if !filepath.IsAbs(c.DataRoot) {
+		return errors.New("ACP_DATA_ROOT must be an existing absolute directory")
+	}
+	info, err := os.Stat(c.DataRoot)
+	if err != nil || !info.IsDir() {
+		return errors.New("ACP_DATA_ROOT is not an accessible directory")
+	}
+	dir, err := os.Open(c.DataRoot)
+	if err != nil {
+		return errors.New("ACP_DATA_ROOT is not readable")
+	}
+	dir.Close()
+	if role == "api" {
+		if _, _, err := net.SplitHostPort(c.ListenAddr); err != nil {
+			return errors.New("ACP_LISTEN_ADDR must contain host:port")
+		}
+	}
+	if role == "worker" {
+		if !ImageID.MatchString(c.RunnerImage) {
+			return errors.New("ACP_RUNNER_IMAGE must be a fixed image ID or digest")
+		}
+		probe, err := os.CreateTemp(c.DataRoot, ".acp-write-check-*")
+		if err != nil {
+			return errors.New("ACP_DATA_ROOT is not writable by Worker")
+		}
+		probe.Close()
+		if err := os.Remove(probe.Name()); err != nil {
+			return fmt.Errorf("ACP_DATA_ROOT write-check cleanup failed")
+		}
+	}
+	return nil
+}
+
+func env(key, fallback string) string {
+	if value, ok := os.LookupEnv(key); ok {
+		return value
+	}
+	return fallback
+}

@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acp-runner"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["patchloop", "pytest==8.4.2"]
+
+[tool.uv]
+build-constraint-dependencies = ["setuptools==80.9.0"]
+
+[tool.uv.sources]
+patchloop = { path = "../build/patchloop-source" }
+
+[tool.setuptools.packages.find]
+include = ["acp_runner*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-config --strict-markers"

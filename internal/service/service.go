@@ -1,0 +1,60 @@
+package service
+
+import (
+	"errors"
+	"net/http"
+
+	"agentcontrolplane/internal/runner"
+	"agentcontrolplane/internal/store"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+)
+
+type Service struct {
+	Pool            *pgxpool.Pool
+	Queue           *river.Client[pgx.Tx]
+	Runner          runner.Runner
+	RealRunsEnabled bool
+	DeploymentID    string
+	DataRoot        string
+}
+
+func (s *Service) deployment() string {
+	if s.DeploymentID == "" {
+		return "mvp"
+	}
+	return s.DeploymentID
+}
+
+type Error struct {
+	Status        int
+	Code, Message string
+}
+
+func (e *Error) Error() string                       { return e.Message }
+func problem(status int, code, message string) error { return &Error{status, code, message} }
+func translate(err error) error {
+	if err == nil {
+		return nil
+	}
+	var app *Error
+	if errors.As(err, &app) {
+		return err
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem(http.StatusNotFound, "not_found", "resource not found")
+	}
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrState) {
+		return problem(http.StatusConflict, "active_attempt", "task already has an active attempt or its state changed")
+	}
+	return problem(http.StatusServiceUnavailable, "dependency_unavailable", "database or queue is unavailable")
+}
+func normalizeID(value string) (string, error) {
+	id, err := uuid.Parse(value)
+	if err != nil {
+		return "", problem(422, "invalid_id", "invalid UUID")
+	}
+	return id.String(), nil
+}

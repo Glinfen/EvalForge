@@ -1,0 +1,61 @@
+package api
+
+import (
+	"agentcontrolplane/internal/artifacts"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"agentcontrolplane/internal/service"
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humagin"
+	"github.com/gin-gonic/gin"
+)
+
+type Backend interface {
+	Submit(context.Context, string, service.SubmitInput) (service.CreatedResponse, error)
+	Retry(context.Context, string, string) (service.CreatedResponse, error)
+	Cancel(context.Context, string) (service.CancelResponse, error)
+	Tasks(context.Context, service.PageInput) (service.TaskPage, error)
+	Task(context.Context, string) (service.TaskView, error)
+	Attempt(context.Context, string) (service.AttemptView, error)
+	Datasets(context.Context) ([]service.DatasetView, error)
+	Dataset(context.Context, string) (service.DatasetView, error)
+	Profiles(context.Context) ([]service.ProfileView, error)
+	CreateBatch(context.Context, string, service.BatchInput) (service.BatchCreatedResponse, error)
+	Batch(context.Context, string) (service.BatchView, error)
+	CompareBatches(context.Context, string, string) (service.BatchComparison, error)
+	Artifact(context.Context, string, string) (artifacts.File, error)
+}
+type Server struct {
+	Handler http.Handler
+	API     huma.API
+}
+
+func NewServer(token string, backend Backend, ready func(context.Context) error) (*Server, error) {
+	if token == "" || token == "CHANGE_ME" {
+		return nil, errors.New("ACP_API_TOKEN must be configured")
+	}
+	router := gin.New()
+	router.Use(gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) {
+		slog.Error("API panic recovered")
+		writeProblem(c, newProblem(500, "internal_error", "internal server error"))
+	}))
+	router.Use(businessMiddleware(token))
+	router.NoRoute(func(c *gin.Context) { writeProblem(c, newProblem(404, "not_found", "route not found")) })
+	app := humagin.New(router, docsConfig())
+	registerHealth(app, ready)
+	registerCatalog(app, backend)
+	registerTasks(app, backend)
+	registerBatches(app, backend)
+	registerComparison(app, backend)
+	registerArtifacts(app, backend)
+	return &Server{Handler: router, API: app}, nil
+}
+
+func operation(method, path, id string, status int) huma.Operation {
+	return huma.Operation{OperationID: id, Method: method, Path: "/api/v1" + path, DefaultStatus: status, MaxBodyBytes: MaxBodyBytes,
+		Security: []map[string][]string{{"bearer": {}}}, Errors: []int{400, 401, 404, 409, 413, 422, 503}}
+}
