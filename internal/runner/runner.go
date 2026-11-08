@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -20,6 +19,10 @@ type Execution struct {
 
 func NewExecution(task domain.Task, attempt domain.Attempt) (Execution, error) {
 	e := Execution{Task: task, Attempt: attempt}
+	version, versionErr := domain.Version(task.InputSnapshot, "schema_version")
+	if versionErr != nil || version != 1 || task.ProtocolMajor == 2 || attempt.ProtocolMajor == 2 {
+		return e, domain.ErrProtocolVersion
+	}
 	if _, err := uuid.Parse(task.ID); err != nil {
 		return e, errors.New("invalid task identity")
 	}
@@ -30,8 +33,14 @@ func NewExecution(task domain.Task, attempt domain.Attempt) (Execution, error) {
 	if err != nil || domain.SHA256(canonical) != task.InputSHA256 {
 		return e, errors.New("invalid input fingerprint")
 	}
-	if err = json.Unmarshal(canonical, &e.Snapshot); err != nil {
+	parsed, err := domain.ParseSnapshot(canonical)
+	if err != nil {
 		return e, errors.New("invalid snapshot")
+	}
+	var ok bool
+	e.Snapshot, ok = parsed.(domain.Snapshot)
+	if !ok {
+		return e, domain.ErrProtocolVersion
 	}
 	if err = e.Snapshot.Config.Validate(e.Snapshot.SourceKind); err != nil {
 		return e, err
@@ -99,6 +108,9 @@ func Cancelled(e Execution) Result {
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (r Result) Validate(e Execution) error {
+	if e.Task.ProtocolMajor == 2 || e.Attempt.ProtocolMajor == 2 {
+		return domain.ErrProtocolVersion
+	}
 	if r.ProtocolVersion != "1.0" || r.TaskID != e.Task.ID || r.AttemptID != e.Attempt.ID || r.InputSHA256 != e.Task.InputSHA256 || r.SourceKind != e.Snapshot.SourceKind || r.FixtureSHA256 != e.Snapshot.Case.FixtureSHA256 || r.ConfigSHA256 != e.Snapshot.ConfigSHA256 {
 		return errors.New("result identity mismatch")
 	}

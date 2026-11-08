@@ -23,6 +23,9 @@ func (s *Service) Retry(ctx context.Context, taskID, key string) (CreatedRespons
 		if err != nil {
 			return Created{}, err
 		}
+		if task.ProtocolMajor == 2 {
+			return Created{}, problem(404, "not_found", "resource not found")
+		}
 		attempts, err := st.Attempts(ctx, id)
 		if err != nil {
 			return Created{}, err

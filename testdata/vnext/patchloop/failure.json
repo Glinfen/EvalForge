@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "status": "failed",
+  "outcome": "failed",
+  "runtime_condition": "ended",
+  "error": null,
+  "error_category": null,
+  "task_id": "native-id-1",
+  "session_id": "native-id-2",
+  "report": null,
+  "activity": []
+}

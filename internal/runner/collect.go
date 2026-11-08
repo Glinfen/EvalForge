@@ -32,13 +32,23 @@ func (d *Docker) collect(e Execution) (Result, bool, error) {
 		return failure("protocol_error")
 	}
 	// Python includes a redacted error_message; it is not exposed in the API.
+	major, versionErr := domain.Version(raw, "protocol_version")
+	if versionErr != nil || major != 1 {
+		return failure("protocol_error")
+	}
 	var envelope struct {
 		Result
 		ErrorMessage *string `json:"error_message"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&envelope) != nil || decoder.Decode(new(any)) != io.EOF || envelope.Result.Validate(e) != nil {
+	if decoder.Decode(&envelope) != nil || decoder.Decode(new(any)) != io.EOF {
+		return failure("protocol_error")
+	}
+	if envelope.ProtocolVersion == "" {
+		envelope.ProtocolVersion = "1.0"
+	}
+	if envelope.Result.Validate(e) != nil {
 		return failure("protocol_error")
 	}
 	r := envelope.Result

@@ -1,0 +1,1 @@
+{"timestamp": "2026-11-06T00:00:00Z", "type": "event_msg", "payload": {"type": "approval_required", "call_id": "synthetic-call-1", "reason": "fixture policy blocks execution"}}

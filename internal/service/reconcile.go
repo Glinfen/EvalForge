@@ -20,7 +20,7 @@ func logReconcile(id, message string) { slog.Warn(message, "attempt_id", id) }
 // starve later attempts. It never schedules or starts a new execution.
 func (s *Service) ReconcileAttempts(ctx context.Context, after string) (string, error) {
 	lifecycle, ok := s.Runner.(runner.Lifecycle)
-	if !ok {
+	if !ok && s.Harbor == nil {
 		return "", errors.New("runner does not support reconciliation")
 	}
 	rows, err := store.New(s.Pool).ReconcilePage(ctx, s.deployment(), after)
@@ -53,6 +53,12 @@ func (s *Service) reconcileOne(ctx context.Context, lifecycle runner.Lifecycle, 
 	}
 	if a.State.Terminal() || a.DeploymentID != s.deployment() {
 		return nil
+	}
+	if a.ProtocolMajor == 2 {
+		return s.reconcileV2(ctx, a, row.JobState)
+	}
+	if lifecycle == nil {
+		return errors.New("v1 lifecycle unavailable")
 	}
 	task, err := st.Task(ctx, a.TaskID)
 	if err != nil {
@@ -150,6 +156,8 @@ func (s *Service) CleanupCompleted(ctx context.Context, after string) (string, e
 		}
 		if err = lifecycle.Remove(ctx, e); err != nil {
 			logReconcile(a.ID, "completed container cleanup deferred")
+		} else {
+			s.Admission.Release("attempt:" + a.ID)
 		}
 	}
 	return next, nil
@@ -158,6 +166,7 @@ func (s *Service) RunReconciler(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	after, cleanupAfter := "", ""
+	cleanupV2After := ""
 	for {
 		var err error
 		scan, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -171,6 +180,12 @@ func (s *Service) RunReconciler(ctx context.Context) {
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("container cleanup scan deferred")
+		}
+		scan, cancel = context.WithTimeout(ctx, 30*time.Second)
+		cleanupV2After, err = s.CleanupCompletedV2(scan, cleanupV2After)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("v2 resource cleanup scan deferred")
 		}
 		select {
 		case <-ctx.Done():

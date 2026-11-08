@@ -1,0 +1,314 @@
+"""Short, credential-free Docker operations called under the Go attempt lock.
+
+Business state and admission belong to Go/PostgreSQL. This module reuses the
+verified resource inventory and stop algorithm; it never schedules a trial.
+Only the trusted worker may call it. The supervisor cannot mount control/.
+"""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import uuid
+
+from acp_executor.evidence import atomic_json, claim, digest, read_json
+from acp_executor.identity import Owner, fixed_image
+from acp_executor.resources import (Docker, DockerError, OwnershipError, cleanup, inventory,
+                                    load_plans, remove_stopped, stop_container, stopped, unresolved)
+
+
+def manifest(directory: Path) -> list[dict]:
+    result, total = [], 0
+    for path in sorted(directory.rglob("*")):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError("unsafe task entry")
+        if path.is_file():
+            size = path.stat().st_size
+            total += size
+            if size > 16 * 1024 * 1024 or total > 64 * 1024 * 1024:
+                raise ValueError("task input too large")
+            result.append({"path": path.relative_to(directory).as_posix(), "size": size,
+                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    if not result:
+        raise ValueError("empty task")
+    return result
+
+
+def safe_directory(path: Path, *, create=False) -> None:
+    if not path.is_absolute() or path.resolve() != path:
+        raise ValueError("absolute symlink-free directory required")
+    if create:
+        path.mkdir(parents=True, exist_ok=True, mode=0o755)
+    if not path.is_dir():
+        raise ValueError("directory unavailable")
+
+
+def identity(request):
+    run = request["run"]
+    return Owner(request["deployment_id"], run["owner"]["kind"],
+                 run["owner"]["id"].replace("-", ""), run["input_sha256"])
+
+
+def root_for(request):
+    base = Path(request["data_root"])
+    safe_directory(base)
+    owner = identity(request)
+    root = base / owner.deployment_id / owner.owner_kind / request["run"]["owner"]["id"]
+    safe_directory(root, create=True)
+    for part in ("input", "control", "shared", "evidence"):
+        safe_directory(root / part, create=True)
+    return root, owner
+
+
+def immutable(path, value):
+    if path.exists():
+        if read_json(path) != value:
+            raise ValueError("immutable control input changed")
+    else:
+        atomic_json(path, value)
+        os.chmod(path, 0o444)
+
+
+def prepare(request, root, owner, docker):
+    run = request["run"]
+    immutable(root / "input" / "run.json", run)
+    immutable(root / "input" / "owner.json", owner.as_dict())
+    path = root / "control" / "supervisor.json"
+    if path.exists():
+        return
+    # A TASK-07 catalog preparation installs an immutable task tree here. No
+    # arbitrary host path or script can be supplied by an API caller.
+    case = run["snapshot"]["case"]
+    task = Path(request["data_root"]) / "tasks" / run["snapshot"]["source_sha256"] / case["task_path"]
+    safe_directory(task)
+    files = manifest(task)
+    if digest(files) != case["baseline_sha256"]:
+        raise ValueError("prepared task fingerprint mismatch")
+    destination = root / "input" / "task"
+    if not destination.exists():
+        shutil.copytree(task, destination)
+    if manifest(destination) != files:
+        raise ValueError("copied task fingerprint mismatch")
+    immutable(root / "input" / "task-manifest.json", files)
+    image = docker.inspect("image", fixed_image(run["executor_image"]))
+    if image is None or image["Config"].get("Volumes"):
+        raise ValueError("executor image missing or declares implicit volumes")
+    mounts = [{"type": "bind", "source": str(root / "input"), "target": str(root / "input"), "read_only": True},
+              {"type": "bind", "source": str(root / "shared"), "target": str(root / "shared")},
+              {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"}]
+    plan = {"owner": owner.as_dict(), "role": "supervisor", "project": owner.project("supervisor"),
+            "names": {"container": owner.project("supervisor")}, "image": run["executor_image"],
+            "image_id": image["Id"], "mounts": mounts, "nano_cpus": 1_000_000_000,
+            "memory_bytes": 1_073_741_824, "pids_limit": 256,
+            "create": "not_requested", "start": "not_requested"}
+    atomic_json(path, plan)
+    if os.geteuid() == 0:
+        os.chown(root / "shared", 10001, 10001)
+    elif os.geteuid() != 10001:
+        raise PermissionError("worker must use UID 10001")
+    os.chmod(root / "shared", 0o750)
+    for item in destination.rglob("*"):
+        os.chmod(item, 0o755 if item.is_dir() else 0o444)
+
+
+def validate_plan(request, root, owner, plan):
+    role = plan["role"]
+    if plan["owner"] != owner.as_dict() or plan["project"] != owner.project(role):
+        raise OwnershipError("intent owner mismatch")
+    if plan["create"] not in {"not_requested", "unknown", "completed"} or plan["start"] not in {"not_requested", "unknown", "completed"}:
+        raise OwnershipError("invalid operation state")
+    if role == "supervisor":
+        return  # worker-owned plan, never mounted inside the supervisor
+    project = owner.project(role)
+    if plan["names"] != {"container": project + "-main", "network": project + "-net", "volume": project + "-scratch"}:
+        raise OwnershipError("unexpected child identity")
+    if plan["image"] != request["run"]["snapshot"]["case"]["environment_image"]:
+        raise OwnershipError("unexpected child image")
+    if (plan["nano_cpus"], plan["memory_bytes"], plan["pids_limit"]) != (500_000_000, 268_435_456, 64):
+        raise OwnershipError("unexpected child limits")
+    for mount in plan["mounts"]:
+        if mount["type"] == "volume":
+            if (mount["source"], mount["target"]) != (project + "-scratch", "/scratch"):
+                raise OwnershipError("unexpected child volume")
+        elif mount["type"] == "bind":
+            source = Path(mount["source"])
+            safe_directory(source)
+            if not source.is_relative_to(root / "shared" / "harbor") or mount["target"] not in {"/logs/agent", "/logs/verifier", "/logs/artifacts"}:
+                raise OwnershipError("unexpected child bind")
+        else:
+            raise OwnershipError("unexpected child mount type")
+
+
+def validated_plans(request, root, owner):
+    plans = load_plans(root)
+    for plan in plans:
+        validate_plan(request, root, owner, plan)
+    return plans
+
+
+def stop_children(request, root, owner, docker):
+    """Watchdog-only stop after the trial process group has exited.
+
+    The supervisor can read shared intents but cannot access control/. Do not
+    remove resources, resolve intents or publish a whole-owner stop proof here.
+    """
+    pending, errors, observations = [], [], []
+    for role in ("agent", "verifier"):
+        path = root / "shared" / "intents" / f"{role}.json"
+        if not path.exists():
+            continue
+        try:
+            plan = read_json(path)
+            if plan["role"] != role:
+                raise OwnershipError("child intent role mismatch")
+            validate_plan(request, root, owner, plan)
+            # The supervisor is still alive, so inspect the child's exact names
+            # and project without treating our own container as an orphan.
+            before = inventory(docker, owner, [plan], scan_owner=False)
+            pending.extend(unresolved([plan], before))
+            for row in before:
+                if row["kind"] == "container":
+                    stop_container(docker, owner, plan, row["inspect"])
+            after = inventory(docker, owner, [plan], scan_owner=False)
+            pending.extend(unresolved([plan], after))
+            if any(not stopped(r["inspect"]) for r in after if r["kind"] == "container"):
+                raise DockerError("child stop unconfirmed")
+            observations.extend(after)
+        except (DockerError, OwnershipError, OSError, ValueError, KeyError, TypeError) as exc:
+            # One broken role must not prevent stopping the other valid role.
+            errors.append({"role": role, "reason": type(exc).__name__})
+    return {"state": "cleanup_required" if pending or errors else "children_stopped",
+            "unresolved": sorted(set(pending)), "errors": errors, "resources": observations}
+
+
+def observe(request, root, owner, docker):
+    if not (root / "control" / "supervisor.json").exists():
+        # Check labels even without local intents; a lost spool is not absence.
+        rows = inventory(docker, owner, [])
+        return {"state": "absent", "resources": [], "unresolved": []}
+    plans = validated_plans(request, root, owner)
+    rows = inventory(docker, owner, plans)
+    pending = unresolved(plans, rows)
+    resources = []
+    for row in rows:
+        obj, role, kind = row["inspect"], row["role"], row["kind"]
+        resources.append({"key": obj["Name"].lstrip("/"), "kind": kind, "role": role,
+                          "project": owner.project(role), "labels": owner.labels(role),
+                          "id": obj.get("Id", obj["Name"]),
+                          "state": "stopped" if kind != "container" or stopped(obj) else "created"})
+    creator = next((r["inspect"] for r in rows if r["role"] == "supervisor" and r["kind"] == "container"), None)
+    state = "running" if creator and not stopped(creator) else "stopped"
+    if creator is None and all(p["create"] == "not_requested" for p in plans):
+        state = "prepared"
+    if creator and creator["State"]["Status"] == "created":
+        state = "created"
+    # Intent is necessarily unknown while a live creator awaits its RPC. That
+    # transient state is not a reason to kill a healthy trial. On cancellation,
+    # deadline or creator exit, cleanup still requires positive resolution.
+    if pending and state != "running":
+        state = "cleanup_required"
+    return {"state": state, "resources": resources, "unresolved": pending}
+
+
+def operate(request, docker=None):
+    docker = docker or Docker()
+    if request["action"] == "inventory":
+        owners = set()
+        for kind in ("container", "network", "volume"):
+            for resource_id in docker.listed(kind, {"acp.deployment_id": request["deployment_id"]}):
+                obj = docker.inspect(kind, resource_id)
+                if obj is None:
+                    raise ValueError("inventory changed")
+                labels = obj["Config"].get("Labels", {}) if kind == "container" else obj.get("Labels", {})
+                owner_id = labels.get("acp.owner_id", labels.get("acp.attempt_id", ""))
+                owner_kind = labels.get("acp.owner_kind", "attempt")
+                try:
+                    owner_id = str(uuid.UUID(owner_id))
+                    if owner_kind not in {"attempt", "grade"}:
+                        raise ValueError("unknown owner kind")
+                except ValueError:
+                    owner_id, owner_kind = resource_id, "unknown"
+                owners.add(owner_kind + ":" + owner_id)
+        return {"owners": sorted(owners)}
+    root, owner = root_for(request)
+    action = request["action"]
+    if action in {"prepare", "create", "start"}:
+        if (root / "control" / "stop.json").exists():
+            raise ValueError("owner sealed")
+    if action == "prepare":
+        prepare(request, root, owner, docker)
+    if action in {"create", "start"}:
+        launch = request["launch"]
+        if datetime.fromisoformat(launch["deadline"].replace("Z", "+00:00")) <= datetime.now(timezone.utc):
+            raise ValueError("fixed deadline expired")
+        immutable(root / "input" / "launch.json", launch)
+        immutable(root / "control" / "launch.json", launch)
+        path = root / "control" / "supervisor.json"
+        plan = read_json(path)
+        # An interrupted request never authorizes another request of the same
+        # kind. A positive observation may be adopted by Go; no restart here.
+        if plan[action] == "not_requested":
+            plan[action] = "unknown"
+            atomic_json(path, plan)
+            if action == "create":
+                args = ["create", "--pull", "never", "--name", plan["names"]["container"],
+                        "--user", "10001:10001", "--group-add", str(Path(plan["mounts"][2]["source"]).stat().st_gid),
+                        "--cpus", "1", "--memory", "1g", "--memory-swap", "1g", "--pids-limit", "256",
+                        "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m,mode=1777",
+                        "--log-driver", "local", "--log-opt", "max-size=5m", "--log-opt", "max-file=2",
+                        "--entrypoint", "python"]
+                for key, value in owner.labels("supervisor").items():
+                    args += ["--label", f"{key}={value}"]
+                for mount in plan["mounts"]:
+                    args += ["--mount", f"type=bind,src={mount['source']},dst={mount['target']}" + (",readonly" if mount.get("read_only") else "")]
+                docker.run(*args, plan["image"], "-m", "acp_executor.main", "--root", str(root))
+            else:
+                rows = inventory(docker, owner, validated_plans(request, root, owner))
+                creator = next(r["inspect"] for r in rows if r["role"] == "supervisor")
+                if creator["State"]["Status"] != "created":
+                    raise ValueError("supervisor cannot restart")
+                docker.run("start", creator["Id"])
+            plan[action] = "completed"
+            atomic_json(path, plan)
+    if action == "stop":
+        atomic_json(root / "control" / "stop.json", owner.as_dict())
+        if (root / "control" / "supervisor.json").exists():
+            validated_plans(request, root, owner)
+            result = cleanup(root, docker, owner, validate_plans=lambda: validated_plans(request, root, owner))
+            if result["state"] != "stopped":
+                return {"state": "cleanup_required", "resources": [], "unresolved": result.get("unresolved", ["inspection"])}
+        else:
+            inventory(docker, owner, [])
+            if request.get("launch"):
+                return {"state": "cleanup_required", "resources": [], "unresolved": ["lost_launch_intent"]}
+            return {"state": "stopped", "resources": [], "unresolved": []}
+    if action == "remove":
+        if (root / "control" / "supervisor.json").exists():
+            validated_plans(request, root, owner)
+            remove_stopped(root, docker, owner)
+        return {"state": "removed", "resources": [], "unresolved": []}
+    result = observe(request, root, owner, docker)
+    if action == "stop":
+        result["state"] = "stopped"
+    return result
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    try:
+        raw = sys.stdin.buffer.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError("request too large")
+        print(json.dumps(operate(json.loads(raw))))
+    except Exception:
+        # Docker stderr can contain host paths. Do not forward it into API/logs.
+        print('{"state":"cleanup_required","resources":[],"unresolved":["control_error"]}')
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

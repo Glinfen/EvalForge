@@ -7,6 +7,8 @@ x-app-environment: &app-environment
   ACP_DATA_ROOT: ${ACP_DATA_ROOT:?Set an existing absolute server data root}
   ACP_DEPLOYMENT_ID: ${ACP_DEPLOYMENT_ID:-mvp}
   ACP_REAL_RUNS_ENABLED: ${ACP_REAL_RUNS_ENABLED:-false}
+  ACP_ACCEPTANCE_MODE: ${ACP_ACCEPTANCE_MODE:-false}
+  ACP_ACCEPTANCE_MANIFEST: ${ACP_ACCEPTANCE_MANIFEST:-}
 
 x-app: &app
   networks: [backend]
@@ -104,6 +106,7 @@ services:
       ACP_RUNNER_IMAGE: ${ACP_RUNNER_IMAGE:?Set the fixed runner image ID}
       ACP_WORKER_CONCURRENCY: ${ACP_WORKER_CONCURRENCY:-2}
       ACP_RUNNER_CREDENTIAL_ENVS: ${ACP_RUNNER_CREDENTIAL_ENVS:-}
+      ACP_MIN_FREE_DISK_BYTES: ${ACP_MIN_FREE_DISK_BYTES:-1073741824}
     group_add:
       - "${ACP_DOCKER_GID:?Set the host Docker socket group ID}"
     volumes:
@@ -119,7 +122,7 @@ services:
           create_host_path: false
     tmpfs: ["/tmp:rw,nosuid,nodev,size=16m"]
     restart: unless-stopped
-    stop_grace_period: 55s
+    stop_grace_period: 150s
 
   runner-image:
     image: ${ACP_RUNNER_BUILD_IMAGE:-acp-runner:mvp}

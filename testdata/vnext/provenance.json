@@ -1,0 +1,164 @@
+{
+  "schema": "acp-agent-fixtures/1",
+  "cases": [
+    {
+      "agent": "codex",
+      "case": "success",
+      "source_kind": "native_cli_stub_provider",
+      "real_model": false,
+      "source_sha256": "aed7a1edd1282a4c560c13c706159f9b4b6a5dc3d89f0852c3d61d6f2692f93e",
+      "stdout_source_sha256": "3a75ea68ec61a8b611210d7b000624bb40d8bf6f3d6dad99631b2ca3ab27b86f",
+      "fixture": "codex/success.jsonl",
+      "fixture_sha256": "052cc3763e9713db2071ad3872a16d8ab00b9c15cbb2d6ba996d13d82b997ba2",
+      "exit_code": 0,
+      "controller_cancelled": false,
+      "kill_after_request_accepted": false,
+      "redactions": [
+        "world_state omitted",
+        "machine paths/config omitted",
+        "input messages replaced"
+      ],
+      "coverage": "CLI transport and native log contract; no model behavior or Linux adapter execution"
+    },
+    {
+      "agent": "codex",
+      "case": "failure",
+      "source_kind": "native_cli_stub_provider",
+      "real_model": false,
+      "source_sha256": "966a63eeed0f00f98ff5b92041bea0d3df8700d6c405e461a5c96bca092d726b",
+      "stdout_source_sha256": "c6d80eef5d98ceb1beabdffec651e5ded321c979378b70534df073ceec7a75de",
+      "fixture": "codex/failure.jsonl",
+      "fixture_sha256": "334a336e06e074c72a34455daa9f77004471d97975169001c08e3bc12523c101",
+      "exit_code": 1,
+      "controller_cancelled": false,
+      "kill_after_request_accepted": false,
+      "redactions": [
+        "world_state omitted",
+        "machine paths/config omitted",
+        "input messages replaced"
+      ],
+      "coverage": "CLI transport and native log contract; no model behavior or Linux adapter execution"
+    },
+    {
+      "agent": "codex",
+      "case": "interrupted",
+      "source_kind": "native_cli_stub_provider",
+      "real_model": false,
+      "source_sha256": "963be5f537ef4fa601c58d4d445ccb30a17f9e56f30a29fa7710e2c269598e66",
+      "stdout_source_sha256": "1a4c43396906918afc17f42bfb97fb0bff5f9bb5cdd7c4b58c32bc70b352d499",
+      "fixture": "codex/interrupted.jsonl",
+      "fixture_sha256": "f717714cbb9f2b3f1b57ecaac21d6767574c73eecb926bf4ed103f056d3506de",
+      "exit_code": 1,
+      "controller_cancelled": true,
+      "kill_after_request_accepted": true,
+      "redactions": [
+        "world_state omitted",
+        "machine paths/config omitted",
+        "input messages replaced"
+      ],
+      "coverage": "CLI transport and native log contract; no model behavior or Linux adapter execution"
+    },
+    {
+      "agent": "codex",
+      "case": "missing-usage",
+      "source_kind": "synthetic_fault",
+      "real_model": false,
+      "fixture": "codex/missing-usage.jsonl",
+      "fixture_sha256": "76326ee0c224e5a3dd002eaa85a5cb610f42d256ff33342a62e306d596d05d92",
+      "coverage": "parser only; approval event is a platform test signal, not a claimed Codex native schema"
+    },
+    {
+      "agent": "codex",
+      "case": "truncated",
+      "source_kind": "synthetic_fault",
+      "real_model": false,
+      "fixture": "codex/truncated.jsonl",
+      "fixture_sha256": "47b9e9a6127cefe00efa0d1a87a9857dd9c5e38b0183cae790d96f9fe1c10ff3",
+      "coverage": "parser only; approval event is a platform test signal, not a claimed Codex native schema"
+    },
+    {
+      "agent": "codex",
+      "case": "approval",
+      "source_kind": "synthetic_fault",
+      "real_model": false,
+      "fixture": "codex/approval.jsonl",
+      "fixture_sha256": "794079b4958ad96cefb3342375263447cbd1aa06004cfcd4ac6c48618536d78a",
+      "coverage": "parser only; approval event is a platform test signal, not a claimed Codex native schema"
+    },
+    {
+      "agent": "patchloop",
+      "case": "success",
+      "source_kind": "native_cli_projection",
+      "real_model": true,
+      "new_model_run": false,
+      "human_intervened": true,
+      "source_sha256": "92fef9f53435e85117f62a038966e0aba02cda403e25ee43dd7d8176455e3729",
+      "fixture": "patchloop/success.json",
+      "fixture_sha256": "2cbad286f880ebc2881051d07042ff8660501933863019c2472cd697ba34c8a2",
+      "exit_code": 0,
+      "redactions": [
+        "identity remapped consistently",
+        "prompts, paths, arguments and tool outputs redacted",
+        "activity subset retained"
+      ],
+      "coverage": "previous explicitly operated run; no claim of unattended v2 acceptance"
+    },
+    {
+      "agent": "patchloop",
+      "case": "approval",
+      "source_kind": "native_cli_projection",
+      "real_model": true,
+      "new_model_run": false,
+      "human_intervened": false,
+      "source_sha256": "a99dbeda3f6d8b0e46e08500f14624766de00ff31cbcc976d74fbbbb6895777c",
+      "fixture": "patchloop/approval.json",
+      "fixture_sha256": "1a90f1a159dff956fe1f81c058f639dca6fd5f747e9f36e6ba044f9e18faf82a",
+      "exit_code": 10,
+      "redactions": [
+        "identity remapped consistently",
+        "prompts, paths, arguments and tool outputs redacted",
+        "activity subset retained"
+      ],
+      "coverage": "previous explicitly operated run; no claim of unattended v2 acceptance"
+    },
+    {
+      "agent": "patchloop",
+      "case": "failure",
+      "source_kind": "synthetic_fault",
+      "real_model": false,
+      "fixture": "patchloop/failure.json",
+      "fixture_sha256": "759fc7eab0577c16f185fdc42eabfdfe2160c81cdcc29c891c32092dd8f88323",
+      "exit_code": 1,
+      "coverage": "parser only"
+    },
+    {
+      "agent": "patchloop",
+      "case": "interrupted",
+      "source_kind": "synthetic_fault",
+      "real_model": false,
+      "fixture": "patchloop/interrupted.json",
+      "fixture_sha256": "9bbd0a2373eb1d66a4069b92b0d79bb5912b0fe4933472c4f021084bfce73aac",
+      "exit_code": 14,
+      "coverage": "parser only"
+    },
+    {
+      "agent": "patchloop",
+      "case": "missing-usage",
+      "source_kind": "synthetic_fault",
+      "real_model": false,
+      "fixture": "patchloop/missing-usage.json",
+      "fixture_sha256": "e18cdaf43a5edde8ddf3870bb93b9e313217e089c640abf6f4310c3e2331d8ab",
+      "exit_code": 0,
+      "coverage": "parser only"
+    },
+    {
+      "agent": "patchloop",
+      "case": "truncated",
+      "source_kind": "synthetic_fault",
+      "real_model": false,
+      "fixture": "patchloop/truncated.json",
+      "fixture_sha256": "b31d1ffe5b33413fb9ae0dd1d03c0b6beaf1b63ea01817cf81d6b6908feca003",
+      "coverage": "parser only"
+    }
+  ]
+}

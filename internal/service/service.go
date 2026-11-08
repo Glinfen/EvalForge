@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/runner"
 	"agentcontrolplane/internal/store"
 	"github.com/google/uuid"
@@ -13,12 +14,17 @@ import (
 )
 
 type Service struct {
-	Pool            *pgxpool.Pool
-	Queue           *river.Client[pgx.Tx]
-	Runner          runner.Runner
-	RealRunsEnabled bool
-	DeploymentID    string
-	DataRoot        string
+	Pool                     *pgxpool.Pool
+	Queue                    *river.Client[pgx.Tx]
+	Runner                   runner.Runner
+	Harbor                   runner.LifecycleV2
+	Admission                *runner.Admission
+	RealRunsEnabled          bool
+	DeploymentID             string
+	DataRoot                 string
+	AcceptanceMode           bool
+	AcceptanceManifest       *domain.AcceptancePlan
+	AcceptanceManifestSHA256 string
 }
 
 func (s *Service) deployment() string {

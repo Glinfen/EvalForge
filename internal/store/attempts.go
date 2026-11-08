@@ -11,11 +11,12 @@ import (
 // CreateAttempt requires a caller-owned transaction; task row lock serializes
 // ordinal allocation and the partial unique index is the final concurrency guard.
 func CreateAttempt(ctx context.Context, tx pgx.Tx, taskID string, deployment ...string) (domain.Attempt, error) {
-	var locked string
-	if err := tx.QueryRow(ctx, `SELECT id FROM tasks WHERE id=$1 FOR UPDATE`, taskID).Scan(&locked); err != nil {
+	var major int
+	if err := tx.QueryRow(ctx, `SELECT protocol_major FROM tasks WHERE id=$1 FOR UPDATE`, taskID).Scan(&major); err != nil {
 		return domain.Attempt{}, err
 	}
 	a := domain.Attempt{ID: uuid.NewString(), TaskID: taskID, State: domain.Queued, Verdict: domain.NotRun}
+	a.ProtocolMajor = major
 	a.DeploymentID = "mvp"
 	if len(deployment) > 0 {
 		a.DeploymentID = deployment[0]
@@ -27,7 +28,7 @@ func CreateAttempt(ctx context.Context, tx pgx.Tx, taskID string, deployment ...
 	if active {
 		return a, ErrConflict
 	}
-	err := tx.QueryRow(ctx, `INSERT INTO attempts(id,task_id,ordinal,deployment_id) SELECT $1,$2,COALESCE(max(ordinal),0)+1,$3 FROM attempts WHERE task_id=$2 RETURNING ordinal`, a.ID, taskID, a.DeploymentID).Scan(&a.Ordinal)
+	err := tx.QueryRow(ctx, `INSERT INTO attempts(id,task_id,ordinal,deployment_id,protocol_major) SELECT $1,$2,COALESCE(max(ordinal),0)+1,$3,$4 FROM attempts WHERE task_id=$2 RETURNING ordinal`, a.ID, taskID, a.DeploymentID, major).Scan(&a.Ordinal)
 	return a, err
 }
 func (s *Store) Attempt(ctx context.Context, id string) (domain.Attempt, error) {

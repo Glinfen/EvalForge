@@ -196,3 +196,93 @@ python -m acp_runner --input /input/run.json --output /output
 runner 输出为 `result.json`、`agent.json`、`agent.stderr.log`、`diff.patch`、`verifier.log`。`result.json` 经协议和身份验证后作为结构化结果存入数据库；它的 manifest 给出其余四个可下载文件的大小、SHA-256 与截断标记，不包含自身。费用未知用 null，不记作零。容器正常退出只表示已发布结果；题目是否通过以 `state` 与 `verdict` 为准。fake 结果始终标注 `source_kind=fake`。
 
 开发文档、AGENTS.md、调研源码及运行产物不纳入版本控制。当前不宣称真实 Agent 已验收，不提供吞吐或效果提升指标。
+
+## v0.2 TASK-01 生命周期原型
+
+`executor/` 固定 Harbor 0.25.0，提供无模型 single trial、逐实例资源身份、独立 verifier、持久化创建/启动意图和保守清理原型。现有 v1 API、runner 和数据库未接入此原型。
+
+本地定向检查及服务器场景入口见 [生命周期 fixture 说明](testdata/harbor/lifecycle/README.md)，版本、许可证和接入限制见 [上游记录](executor/UPSTREAM.md)。2026-11-06 已通过 28 个离线用例和 10 个服务器 Docker 场景，**B1 在原型范围内 PASS**。Go/River 生产接管见下方 TASK-06。
+
+TASK-02 的固定版本、脱敏原生/合成样例、逐指标来源及复评说明见 [接入契约样例](testdata/vnext/README.md)。当前仅进行无模型契约验收，实际 agent 无人值守行为与真实采集覆盖留待 TASK-07/14。
+
+TASK-03 增加独立的 v2 领域、Go/Python 文件契约和增量迁移 `00004_vnext.sql`。第二轮审查修复新增 `00005_vnext_evidence_guards.sql`，该轮 schema 为 5；已执行 schema 4 的环境也必须运行新迁移，才能收紧评分证据类型检查并禁止删除资源登记。执行状态与评分独立，v1 API 保持原语义，不提供删除 v2 数据的自动 down。共享样例及边界见 [v2 协议说明](testdata/vnext/protocol/README.md)。服务器定向验收入口为 `scripts/verify_vnext_protocol.py`，仅在独立 `vnext-task03-*` 目录使用测试 PostgreSQL；正式 v2 执行闭环由后续任务接入。
+
+2026-11-07 已通过 TASK-03 独立 PostgreSQL 迁移、并发与 v1 回归验收：相关 Go race 检查通过，Python 协议 49 passed；原 Docker 故障场景保持显式隔离。未进行真实模型调用。
+
+## vNext TASK-04：登记、目录和无模型预检
+
+2026-11-07 已完成 `seed --catalog-v2 <文件>`、`GET /api/v2/catalog`、`POST /api/v2/preflight` 与只读 `/settings` 页面。登记是原子事务，同文件重放幂等，同名同版本配置或来源冲突整批回滚；不重建 v1 默认数据。API 使用既有平台 Bearer 鉴权，不获得 Docker socket 或 provider 凭据。
+
+worker 启动及之后每 30 秒检查数据目录、磁盘水位、固定镜像和凭据允许列表，将状态写入数据库。超过 120 秒、缺失或未知的快照不能 ready；新的准备记录也会使旧快照失效。普通预检要求 verified；prepared 仅可在默认关闭的隔离验收模式下，按管理员固定清单预检，仍受权限、资源和预算约束。预检不调用模型、不提交任务、不预留资源；v2 提交和启动前核查由 TASK-05/06 实现。
+
+TASK-04 将 schema 升至 **6**。部署已有 schema 5 的环境前也须执行迁移 `00006_catalog_preparation.sql`，新增准备时间唯一性、身份绑定和准备证据 hash；不提供破坏性 down。管理员登记格式、准备证据、验收清单、预检请求和 Compose 命令见 [目录操作说明](testdata/vnext/catalog/README.md)。目录中的样例 hash 是合成占位数据，不代表真实模板已验收。
+
+本地相关测试 59 个叶级用例通过；独立 PostgreSQL 18.0 / Go race 验收 104 个通过，9 个原有 Docker 故障用例按开关跳过。实际运行了数据迁移、并发登记、冲突回滚、快照绑定、API 鉴权/脱敏及 Linux 镜像和磁盘探针，设置页另经浏览器验证。复验入口 `scripts/verify_catalog.py` 仅接受独立 `vnext-task04-*` 服务器目录；不会运行真实模型。具体环境、源码指纹和证据见 `docs/vnext/DELIVERY_LOG.md`。
+
+## vNext TASK-05：fake experiment API
+
+TASK-05 的 schema 为 **7**，部署需运行 `migrate`，新增 experiment 名称、purpose 和验收清单引用；历史计划保持 normal，已封存计划仍不可改写。以下接口均位于 `/api/v2`，要求平台 Bearer，JSON body 最大 64 KiB；创建和补跑还要求 `Idempotency-Key`。
+
+| 接口 | 行为 |
+| --- | --- |
+| `POST /experiments` | 原子创建固定计划，返回 202、experiment_id、url、source_kind、purpose 和总样本数。 |
+| `GET /experiments` | 按 created_at/id 倒序分页，limit 默认 20、最大 100，可按 running/completed/cancelled 筛选。 |
+| `GET /experiments/{id}` | 返回固定计划、评分版本引用及 provisional 执行进度；不是封存质量评分。 |
+| `GET /experiments/{id}/samples` | 稳定 cursor 分页，含 sample_id、快照 hash 和按 ordinal 倒序的尝试历史。 |
+| `GET /attempts/{id}` | 分开返回执行 state、evaluation_state、score_status、collection_state、trace_completeness 和资源停止证明。 |
+| `POST /attempts/{id}/cancel` | 202 表示取消请求已提交；已终态返回 200 原结果，不改写历史。 |
+| `POST /samples/{id}/attempts` | 幂等补跑，同 sample/快照新建 ordinal；存在 active attempt 时 409。 |
+
+创建请求示例中的 UUID 必须替换为已登记的目录 ID：
+
+```json
+{
+  "name": "fake 闭环检查",
+  "dataset_version_id": "00000000-0000-4000-8000-000000000001",
+  "profile_ids": ["00000000-0000-4000-8000-000000000002"],
+  "case_ids": ["tiny-fix"],
+  "repeat_count": 1,
+  "purpose": "normal"
+}
+```
+
+显式选择 1–50 道不同题、1–2 个不同配置；repeat_count 省略时为 1，其他值拒绝。可沿用 preflight 的能力和金额限制字段。题集和 case/profile 选择归一化后计算幂等 hash，选择顺序不影响身份；不同请求复用同 key 返回 409。幂等记录按部署和操作隔离。已成功请求的重放不因 worker 快照后来过期而失效；新请求及补跑会在业务事务内重新检查 TASK-04 门槛。
+
+experiment、固定样本成员、task 快照、attempt、initial grade 占位、execution session、River job、幂等响应一次提交，任何一步失败全部回滚。sample_id 即该计划成员的 task UUID；补跑不增加计划成员，也不重建输入快照或更换评分版本。列表游标绑定状态或所属 experiment，不可跨条件复用。分页顺序稳定，状态筛选仍反映每次查询时的最新执行状态，不承诺跨请求冻结动态状态。
+
+新增 job kind 为 `execute_attempt_v2`，参数只含 attempt_id；旧 `execute_attempt_v1` 保留。两者共用原 worker 队列并发额度。领取校验协议、deployment、job/attempt 及执行会话身份；queue retry 沿用原 attempt。fake 计算不创建进程、容器或文件，领取、结果、停止证明和 River Complete 回调使用一个短事务，回滚后可确定性重算。取消与完成使用同一 attempt 行锁，已确认终态不可覆盖。
+
+本阶段只执行 source_kind=fake。fake 的执行成功不代表题目通过：不生成 scores、轨迹或产物，score_status 保持 missing、trace_completeness 保持 unavailable；初评分状态仅模拟阶段完成。v2 verdict 固定为 not_run，API 不用它冒充质量结果。真实 prepared 仍受 TASK-04 的固定清单和服务端开关约束；即使授权预检通过，当前创建也返回 422 executor_unavailable，须待 TASK-07 的真实 agent 登记。不会静默降级 fake。设置页显示日常/验收部署标识，experiment API 固定保存 purpose 和清单引用，后续前端可直接展示。
+
+服务器无模型复验入口为 `python3 scripts/verify_experiments.py`，只接受独立 `vnext-task05-*` 目录，使用隔离 PostgreSQL、现有验证镜像和离线 Go 缓存；不会调用模型或启动真实 agent。实际验收结果见 `docs/vnext/DELIVERY_LOG.md`。
+
+2026-11-08 验收完成：本地相关检查 61 个叶级用例通过；服务器首轮 185 个通过、23 个既有 Docker 故障用例按开关跳过。修正资源计划规范化 hash 后，最终 API 定向复验 47 个通过、0 失败、0 跳过。旧 runner 的 Windows 路径/目录同步限制已由对应 Linux 用例实际通过补足。两轮隔离资源均已清理；真实模型、完整评测和性能测试未执行。
+
+## vNext TASK-06：Harbor 可靠执行
+
+当前 schema 为 **8**，部署前运行 `migrate`。`00008_execution_control.sql` 增加不可逆的 stop seal，保留原 session、deadline、资源身份与历史约束。生产 worker 根据协议使用 v1 DockerRunner 或 v2 HarborRunner；TASK-05 的纯计算 fake 仍供不配置外部执行器的契约测试使用。
+
+Go 管理业务事务、admission 和结果提交；worker 镜像中的 Python 标准库桥接复用 TASK-01 的资源核查、创建意图和清理代码。Harbor 及 agent 依赖只安装在固定 executor 镜像。两种 runner 使用独立 mount allowlist；v2 要求 worker、supervisor、宿主机使用同一绝对数据路径，worker 以 UID/GID 10001 运行并仅增加 Docker socket 所需附加组。
+
+首次启动事务固定 deadline，提交后发布只读 launch 文件，再锁 attempt 重检取消/stop seal。create/start 请求一旦记为 unknown 就不重发；恢复只能观察和接管。supervisor 的父进程 watchdog 独立于运行 Harbor 的子进程，即使后者阻塞，也按硬截止终止创建者。worker shutdown 不写用户取消标记。
+
+取消及故障处理先持久化 seal、停止创建者，再核查 child、网络和卷。未决 create 或 daemon 不可达保留 `cleanup_required`、容量占用及样本 active 约束；重复空扫描不构成停止证明。完整执行报告优先保留，缺失才标为 lost/partial。取消先提交时业务状态为 cancelled，已完成的 agent/verifier 事实仍保存。
+
+supervisor 写 `shared/result.json` 原始报告，`resources_stopped=false` 表明它不能证明自身已退出。Go 独立确认停止后，在不挂载给 supervisor 的 `control/result.json` 封存满足 v2 终态契约的结果。两个文件分别保留各自指纹；数据库提交回滚只重复导入控制区结果，不再次调用 `trial.run()`。轨迹和正式 score 导入仍属 TASK-08/09，不将空 scores 解释为通过。
+
+每个 deployment 只允许一个执行 worker，通过专用 PostgreSQL 会话锁检查；连接失效停止消费。启动时先合并数据库活动 owner 与 Docker 资源清单，再启动 River。v1/v2 共用 `ACP_WORKER_CONCURRENCY` 的 owner 容量；孤立 child 和不明确资源仍占名额，接管已有 owner 不重复扣减。这不是跨主机替换执行器的 fencing 协议。
+
+| 上限或时限 | 值 |
+| --- | --- |
+| agent / verifier 预算上限 | 20 分钟 / 5 分钟 |
+| 单次硬截止上限 | 30 分钟，且大于两个阶段预算之和 |
+| 清理宽限 | 90 秒；单次控制锁/RPC 上界 25 秒 |
+| River job timeout / rescue | 32 分 30 秒 / 34 分 30 秒 |
+
+已固定 Prometheus Go client `v1.25.0`，共享 registry 记录队列等待、active owner、cleanup_required、orphan、接管数和停止耗时，不以各类 ID 作为指标标签。结构化日志关联 experiment/sample/attempt/grade/job/resource ID；HTTP 导出绑定留待 TASK-13。
+
+受控任务目录为 `<data_root>/tasks/<source_sha256>/<task_path>`；`baseline_sha256` 是该 task 树按相对路径排序的 `{path,size,sha256}` manifest 的规范化 SHA-256。输入不接受任意宿主路径，禁止 symlink/特殊文件和超额内容。当前仅允许固定 Harbor `0.25.0`、`fixture-1`、`acp-fixture-1` 的无模型 adapter；真实 agent 与正式任务目录由 TASK-07 登记。
+
+服务器复验入口为 `scripts/verify_execution.py`，仅接受独立 `vnext-task06-*` 目录，依赖固定 executor/verification 镜像与已准备的 Go 缓存。验收和修复过程、源码指纹、跳过范围及清理证据记录在 [交付记录](docs/vnext/DELIVERY_LOG.md)。
+
+2026-11-08 已完成无模型验收：相关 Go race 回归 **186 passed**；Harbor 生产路径先通过 12 个叶级场景，随后新增隔离/旧资源占用检查并复验受影响场景，累计 **14 个不同场景全部通过**；Python **106 passed**。最终 worker 镜像在 UID 10001、只读根文件系统及受限挂载下恢复占用后就绪，正常退出码为 0。原有 23 个 opt-in Docker 故障用例未重跑。六轮验收、25 个执行部署最终无残留资源；早期失败日志与独立处置记录保留。Compose 的 worker 退出宽限同步为 150 秒，容纳 River 停止、90 秒清理及就绪探针退出；本轮仅迁移独立测试数据库，没有调用真实模型。

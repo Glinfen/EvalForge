@@ -1,0 +1,1 @@
+{"revision":"1","schema_version":"2.0","suite_id":"contract-v2","tasks":[{"baseline_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","environment_image":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","id":"tiny-fix","instruction":"修复固定示例 <>&","task_path":"harbor/tiny-fix","verifier_revision":"verifier-1"}]}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentcontrolplane/internal/domain"
+	"agentcontrolplane/internal/observability"
 	"agentcontrolplane/internal/queue"
 	"agentcontrolplane/internal/runner"
 	"agentcontrolplane/internal/store"
@@ -28,6 +29,16 @@ func (s *Service) ExecuteAttempt(ctx context.Context, attemptID string, jobID in
 	if a.State.Terminal() {
 		return nil
 	}
+	ok, fresh := s.Admission.Acquire("attempt:" + a.ID)
+	if !ok {
+		return queue.AdmissionWait()
+	}
+	claimed := false
+	defer func() {
+		if fresh && !claimed {
+			s.Admission.Release("attempt:" + a.ID)
+		}
+	}()
 	if a.DeploymentID != s.deployment() {
 		return errors.New("execution belongs to another deployment")
 	}
@@ -50,6 +61,13 @@ func (s *Service) ExecuteAttempt(ctx context.Context, attemptID string, jobID in
 	if err = tx.Commit(ctx); err != nil {
 		return errors.New("attempt claim commit failed")
 	}
+	claimed = true
+	if fresh && a.StartedAt == nil {
+		var created time.Time
+		if err = s.Pool.QueryRow(ctx, `SELECT created_at FROM attempts WHERE id=$1`, a.ID).Scan(&created); err == nil {
+			observability.Default.QueueWait.Observe(time.Since(created).Seconds())
+		}
+	}
 	if s.Runner == nil {
 		return errors.New("execution runner unavailable")
 	}
@@ -67,6 +85,7 @@ func (s *Service) ExecuteAttempt(ctx context.Context, attemptID string, jobID in
 			return errors.New("cannot check execution cancellation")
 		}
 		if current.State.Terminal() {
+			s.Admission.Release("attempt:" + current.ID)
 			return nil
 		}
 		if current.CancelRequestedAt != nil {
@@ -93,7 +112,9 @@ func (s *Service) ExecuteAttempt(ctx context.Context, attemptID string, jobID in
 func (s *Service) stopAndFinalize(ctx context.Context, e runner.Execution, complete queue.Complete) error {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	started := time.Now()
 	stopped, err := s.Runner.Stop(cleanup, e)
+	observability.Default.StopDuration.Observe(time.Since(started).Seconds())
 	if err != nil || !stopped {
 		s.markCleanup(ctx, e.Attempt.ID)
 		return errors.New("execution cleanup required")
@@ -121,6 +142,7 @@ func (s *Service) Finalize(ctx context.Context, e runner.Execution, result runne
 		return errors.New("finalization attempt unavailable")
 	}
 	if current.State.Terminal() {
+		s.Admission.Release("attempt:" + current.ID)
 		return nil
 	}
 	if current.CancelRequestedAt != nil {
@@ -154,7 +176,8 @@ func (s *Service) Finalize(ctx context.Context, e runner.Execution, result runne
 	if result.ErrorCategory != nil {
 		category = *result.ErrorCategory
 	}
-	slog.Info("attempt finalized", "task_id", e.Task.ID, "attempt_id", current.ID, "job_id", jobID, "state", result.State, "verdict", result.Verdict, "source_kind", result.SourceKind, "duration_ms", result.DurationMS, "error_category", category)
+	slog.Info("attempt finalized", "task_id", e.Task.ID, "attempt_id", current.ID, "job_id", jobID, "resource_id", "acp-attempt-"+current.ID, "state", result.State, "verdict", result.Verdict, "source_kind", result.SourceKind, "duration_ms", result.DurationMS, "error_category", category)
 	s.removeCompleted(ctx, e)
+	s.Admission.Release("attempt:" + current.ID)
 	return nil
 }

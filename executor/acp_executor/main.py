@@ -1,0 +1,174 @@
+"""Single-entry production supervisor with a process-independent hard watchdog."""
+import argparse
+import asyncio
+from datetime import datetime, timezone
+import importlib.metadata
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+from acp_executor import HARBOR_VERSION
+from acp_executor.control import manifest, stop_children
+from acp_executor.evidence import atomic_json, barrier, claim, digest, event, read_json
+from acp_executor.identity import Owner
+from acp_executor.protocol import canonical_json, parse_launch, parse_run, result_hash
+from acp_executor.resources import Docker, DockerError, OwnershipError
+
+
+# Matches Go's CleanupGraceMS. Every Docker RPC shares this monotonic deadline.
+WATCHDOG_CLEANUP_SECONDS = 90
+
+
+def inputs(root):
+    run = parse_run((root / "input" / "run.json").read_bytes())
+    launch = parse_launch((root / "input" / "launch.json").read_bytes(), run)
+    if importlib.metadata.version("harbor") != HARBOR_VERSION or run.required_versions.harbor != HARBOR_VERSION:
+        raise ValueError("unsupported Harbor version")
+    if manifest(root / "input" / "task") != read_json(root / "input" / "task-manifest.json"):
+        raise ValueError("task content changed")
+    if digest(manifest(root / "input" / "task")) != run.snapshot.case.baseline_sha256:
+        raise ValueError("task fingerprint changed")
+    return run, launch
+
+
+async def trial_once(root):
+    from acp_executor.supervisor import config_for
+    from harbor.trial.trial import Trial
+
+    run, launch = inputs(root)
+    # Real adapter loading is TASK-07. Never substitute the fixture for a real
+    # agent or accept an arbitrary import_path from task input.
+    if (run.snapshot.source_kind != "fake" or run.snapshot.config.agent_kind != "fake"
+            or run.required_versions.agent != "fixture-1" or run.required_versions.adapter != "acp-fixture-1"):
+        raise ValueError("agent adapter is not registered")
+    shared = root / "shared"
+    owner = read_json(root / "input" / "owner.json")
+    claim(shared / "trial-entered.json", owner)
+    spec = {"trial_name": "trial-" + run.owner.id, "owner": owner}
+    # This controller-owned file is only provisioned by the integration harness;
+    # it is absent in ordinary prepared task trees and cannot come from the API.
+    if (root / "input" / "test-barrier.json").exists():
+        spec["barrier"] = read_json(root / "input" / "test-barrier.json")["point"]
+    config = config_for(spec, root / "input" / "task", shared)
+    config.agent.override_timeout_sec = run.snapshot.config.budget.agent_ms / 1000
+    config.verifier.override_timeout_sec = run.snapshot.config.budget.verifier_ms / 1000
+    trial = await Trial.create(config)
+    result = await trial.run()
+    native = result.model_dump(mode="json")
+    atomic_json(shared / "trial-result.json", {"trial": native, "sha256": digest(native)})
+    failure = result.exception_info
+    from harbor.models.trial.error_policy import FailureCause
+    verifier_failed = failure is not None and failure.policy.cause == FailureCause.VERIFIER_FAILED
+    agent_timed_out = failure is not None and failure.exception_type == "AgentTimeoutError"
+    error = None if failure is None or verifier_failed else {"category": "timeout" if agent_timed_out else "agent_error", "stage": "agent",
+        "native_type": failure.exception_type, "message": "Harbor trial reported an error"}
+    execution = result.agent_execution
+    duration = max(0, int((execution.finished_at - execution.started_at).total_seconds() * 1000)) if execution and execution.started_at and execution.finished_at else 0
+    # Verifier facts remain separate. Detailed score/evidence import is TASK-09.
+    verifier_error = None if result.verifier_result is not None and not verifier_failed else {
+        "category": "verifier_error", "stage": "verifying", "native_type": "MissingVerifierResult",
+        "message": "Harbor verifier result unavailable"}
+    payload = {"protocol_version": "2.0", "owner": run.owner.model_dump(),
+        "attempt_id": run.attempt_id, "sample_id": run.sample_id, "input_sha256": run.input_sha256,
+        "actual_versions": run.required_versions.model_dump(),
+        "agent_execution": {"state": "succeeded" if error is None else "timed_out" if agent_timed_out else "failed", "exit_code": 0 if error is None else None, "duration_ms": duration, "error": error},
+        "initial_evaluation": {"grade_run_id": run.initial_grade_id, "state": "succeeded" if verifier_error is None else "failed", "error": verifier_error, "scores": []},
+        "collection": {"state": "complete", "trace_completeness": "unavailable", "resources_stopped": False,
+                       "total_bytes": 0, "error": None, "sources": []}, "artifact_manifest": []}
+    # The supervisor cannot prove its own exit. Go adds the independently
+    # observed stopped proof in control/result.json; these bytes stay immutable.
+    payload["result_sha256"] = result_hash(canonical_json(payload))
+    atomic_json(shared / "result.json", payload)
+    event(shared, "supervisor", "result_published")
+    await barrier(shared, "supervisor.published", spec.get("barrier"))
+
+
+def watchdog_cleanup(root, run):
+    try:
+        owner = Owner(**read_json(root / "input" / "owner.json"))
+        if (owner.owner_kind != run.owner.kind or owner.owner_id != run.owner.id.replace("-", "")
+                or owner.input_sha256 != run.input_sha256):
+            raise OwnershipError("watchdog input identity mismatch")
+        docker = Docker(deadline=time.monotonic() + WATCHDOG_CLEANUP_SECONDS)
+        result = stop_children({"run": run.model_dump(mode="json")}, root, owner, docker)
+    except (DockerError, OwnershipError, OSError, ValueError, KeyError, TypeError) as exc:
+        result = {"state": "cleanup_required", "reason": type(exc).__name__}
+    # Diagnostic only: Go still checks the supervisor and every resource after
+    # our exit. This file never authorizes a terminal result or capacity release.
+    atomic_json(root / "shared" / "watchdog-cleanup.json", result)
+
+
+def terminate_trial(child):
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        child.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        # The leader may already have exited while a Compose/helper process in
+        # its session is still alive. Stop those writers before reading intents.
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait(timeout=2)
+
+
+def supervise(root):
+    run, launch = inputs(root)
+    shared = root / "shared"
+    claim(shared / "supervisor-entered.json", {"input_sha256": run.input_sha256})
+    remaining = (datetime.fromisoformat(launch.deadline.replace("Z", "+00:00")) - datetime.now(timezone.utc)).total_seconds()
+    if remaining <= 0:
+        atomic_json(shared / "watchdog-stop.json", {"reason": "timeout"})
+        return 124
+    deadline = time.monotonic() + remaining
+    child = subprocess.Popen([sys.executable, "-m", "acp_executor.main", "--root", str(root), "--trial"],
+                             stdin=subprocess.DEVNULL, start_new_session=True)
+    terminating = False
+    def terminate(signum, frame):
+        nonlocal terminating
+        terminating = True
+    previous = {sig: signal.signal(sig, terminate) for sig in (signal.SIGTERM, signal.SIGINT)}
+    stop_reason = "trial_exited"
+    try:
+        while child.poll() is None:
+            if terminating or time.monotonic() >= deadline:
+                stop_reason = "stopped" if terminating else "timeout"
+                return 143 if terminating else 124
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        return child.returncode
+    finally:
+        try:
+            try:
+                atomic_json(shared / "watchdog-stop.json", {"reason": stop_reason})
+            finally:
+                # A trial exit (including success) cannot leave independent
+                # containers waiting for an unavailable business controller.
+                terminate_trial(child)
+                watchdog_cleanup(root, run)
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--trial", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o027)
+    if args.trial:
+        asyncio.run(trial_once(args.root))
+    else:
+        sys.exit(supervise(args.root))
+
+
+if __name__ == "__main__":
+    main()

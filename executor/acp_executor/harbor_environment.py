@@ -1,0 +1,165 @@
+"""Per-instance identity injection for pinned Harbor 0.25.0.
+
+No copied runtime: exec, transfer, artifact collection and verifier lifecycle
+remain Harbor's. Only controlled Compose configuration and create/start fencing
+are added. The upstream destructive startup `down` is deliberately suppressed.
+"""
+
+import asyncio
+import importlib.metadata
+from pathlib import Path
+
+from harbor.environments.base import ExecResult
+from harbor.environments.docker.docker import DockerEnvironment
+
+from acp_executor import HARBOR_VERSION
+from acp_executor.evidence import atomic_json, barrier, claim, event
+from acp_executor.identity import Owner, fixed_image
+from acp_executor.resources import Docker, OwnershipError, inventory
+
+
+class HarborEnvironment(DockerEnvironment):
+    def __init__(self, *, acp_owner: dict, acp_shared: str, acp_trial_name: str,
+                 acp_barrier: str | None = None, session_id: str,
+                 keep_containers: bool = True, **kwargs):
+        if importlib.metadata.version("harbor") != HARBOR_VERSION:
+            raise ValueError("unsupported Harbor version")
+        self.acp_owner = Owner(**acp_owner)
+        self.acp_shared = Path(acp_shared)
+        if not self.acp_shared.is_absolute() or self.acp_shared.resolve() != self.acp_shared:
+            raise ValueError("shared path must be absolute and free of symlinks")
+        self.acp_barrier = acp_barrier
+        if session_id == f"{acp_trial_name}__env":
+            self.acp_role = "agent"
+        elif session_id == f"{acp_trial_name}__verifier__trial":
+            self.acp_role = "verifier"
+        else:
+            raise ValueError("only the fixed single-step agent and verifier are allowed")
+        if (not keep_containers or kwargs.get("stream") or kwargs.get("extra_docker_compose")
+                or kwargs.get("mounts") or kwargs.get("persistent_env")):
+            raise ValueError("unsupported runtime override")
+        directory = Path(kwargs["environment_dir"])
+        if any(directory.glob("*compose*")):
+            raise ValueError("task-supplied Compose is outside the lifecycle gate")
+        config = kwargs["task_env_config"]
+        if (config.os.value != "linux" or config.env or config.gpus or config.tpu
+                or config.mcp_servers or config.network_mode.value != "public"):
+            raise ValueError("unsupported task environment")
+        # The fixture uses an internal Docker network. Do not trigger Harbor's
+        # optional egress sidecar/kernel probe, which would be an unowned child.
+        for policy in [kwargs.get("network_policy"), *kwargs.get("phase_network_policies", ())]:
+            if policy is not None and policy.network_mode.value != "public":
+                raise ValueError("dynamic networks/sidecars are outside this gate")
+        fixed_image(config.docker_image)
+        kwargs.update(override_cpus=0.5, override_memory_mb=256, auto_mounting=True)
+        project = self.acp_owner.project(self.acp_role)
+        super().__init__(session_id=project, keep_containers=True, **kwargs)
+        if self._enable_egress_control:
+            raise ValueError("unregistered sidecar")
+        mounts = []
+        for mount in self._host_mounts:
+            source = Path(mount["source"])
+            if (mount["type"] != "bind" or not source.is_absolute()
+                    or source.resolve() != source
+                    or not source.is_relative_to(self.acp_shared / "harbor")
+                    or mount["target"] not in {"/logs/agent", "/logs/verifier", "/logs/artifacts"}):
+                raise ValueError("unexpected Harbor bind mount")
+            source.mkdir(parents=True, exist_ok=True)
+            mounts.append({"type": "bind", "source": str(source), "target": mount["target"]})
+        self.acp_plan = {
+            "owner": acp_owner, "role": self.acp_role, "project": project,
+            "names": {"container": f"{project}-main", "network": f"{project}-net",
+                      "volume": f"{project}-scratch"},
+            "image": config.docker_image, "image_id": None,
+            "mounts": mounts + [{"type": "volume", "source": f"{project}-scratch",
+                                  "target": "/scratch"}],
+            "nano_cpus": 500_000_000, "memory_bytes": 268_435_456, "pids_limit": 64,
+            "create": "not_requested", "start": "not_requested",
+        }
+        labels = self.acp_owner.labels(self.acp_role)
+        self.acp_overlay = self.acp_shared / "compose" / f"{self.acp_role}.json"
+        atomic_json(self.acp_overlay, {
+            "services": {"main": {
+                "container_name": self.acp_plan["names"]["container"], "labels": labels,
+                "user": "10001:10001", "cpus": 0.5, "mem_limit": "256m",
+                "memswap_limit": "256m", "pids_limit": 64, "init": True,
+                "security_opt": ["no-new-privileges:true"], "restart": "no",
+                "pull_policy": "never", "working_dir": "/tmp",
+                "volumes": [{"type": "volume", "source": "scratch", "target": "/scratch"}],
+                "networks": ["default"],
+            }},
+            "networks": {"default": {"name": f"{project}-net", "internal": True, "labels": labels}},
+            "volumes": {"scratch": {"name": f"{project}-scratch", "labels": labels}},
+        })
+        self.acp_intent = self.acp_shared / "intents" / f"{self.acp_role}.json"
+
+    @property
+    def _docker_compose_paths(self) -> list[Path]:
+        # Appending per instance survives Trial's clearing extra_docker_compose.
+        return [*super()._docker_compose_paths, self.acp_overlay]
+
+    async def start(self, force_build: bool):
+        if (self.acp_shared / "watchdog-stop.json").exists():
+            raise RuntimeError("supervisor watchdog sealed resource creation")
+        if force_build:
+            raise ValueError("fixture images must already exist with a fixed digest")
+        claim(self.acp_shared / "claims" / f"{self.acp_role}.json", self.acp_owner.as_dict())
+        docker = Docker()
+        image = await asyncio.to_thread(docker.inspect, "image", self.acp_plan["image"])
+        if image is None:
+            raise ValueError("required fixture image is not installed")
+        if image["Config"].get("Volumes"):
+            raise ValueError("implicit anonymous image volumes are not supported")
+        self.acp_plan["image_id"] = image["Id"]
+        # Refuse any stale resource rather than calling Harbor's startup down.
+        if await asyncio.to_thread(inventory, docker, self.acp_owner, [self.acp_plan], scan_owner=False):
+            raise ValueError("resource already exists; controller must adopt/clean, never restart")
+        atomic_json(self.acp_intent, self.acp_plan)
+        event(self.acp_shared, self.acp_role, "environment_planned", plan=self.acp_plan)
+        await super().start(force_build=False)
+
+    async def _run_docker_compose_command(self, command: list[str], **kwargs) -> ExecResult:
+        if command[0] == "down":
+            # The only upstream down reachable with keep_containers is startup.
+            # Never delete a conflict or shared images, including on a retry.
+            event(self.acp_shared, self.acp_role, "startup_down_suppressed")
+            return ExecResult(return_code=0, stdout="", stderr="")
+        if command[0] == "up":
+            if self.acp_plan["create"] != "not_requested" or self.acp_plan["start"] != "not_requested":
+                raise RuntimeError("create/start intent already exists; replay is forbidden")
+            # Split up for durable operation boundaries; reuse Compose itself.
+            # No operation is retried, including errors with unknown outcomes.
+            for operation, args in (("create", ["create", "--no-build", "--pull", "never"]),
+                                    ("start", ["start", "--wait", "--wait-timeout", "30"])):
+                await barrier(self.acp_shared, f"{self.acp_role}.before_{operation}", self.acp_barrier)
+                if (self.acp_shared / "watchdog-stop.json").exists():
+                    raise RuntimeError("supervisor watchdog sealed resource creation")
+                self.acp_plan[operation] = "unknown"
+                atomic_json(self.acp_intent, self.acp_plan)
+                event(self.acp_shared, self.acp_role, f"{operation}_submitted")
+                result = await super()._run_docker_compose_command(args, **kwargs)
+                # Killing here discards the response before durable acknowledgement.
+                await barrier(self.acp_shared, f"{self.acp_role}.{operation}_response", self.acp_barrier)
+                self.acp_plan[operation] = "completed"
+                atomic_json(self.acp_intent, self.acp_plan)
+                rows = await asyncio.to_thread(inventory, Docker(), self.acp_owner, [self.acp_plan], scan_owner=False)
+                atomic_json(self.acp_shared / "observed" / f"{self.acp_role}-{operation}.json", rows)
+                event(self.acp_shared, self.acp_role, f"{operation}_completed")
+            return result
+        if command[0] in {"build", "run", "restart", "rm"}:
+            raise ValueError("unregistered resource mutation")
+        if command[0] in {"stop", "exec", "cp"}:
+            if command[0] == "stop" and self.acp_plan["create"] == "not_requested":
+                return ExecResult(return_code=0, stdout="", stderr="")
+            await self._assert_owned()
+        return await super()._run_docker_compose_command(command, **kwargs)
+
+    async def _assert_owned(self):
+        # Harbor can invoke finalization even when startup failed. In particular,
+        # do not chown logs/exec/stop a foreign container that caused a conflict.
+        if self.acp_plan["image_id"] is None:
+            raise OwnershipError("environment was never accepted")
+        rows = await asyncio.to_thread(inventory, Docker(), self.acp_owner,
+                                       [self.acp_plan], scan_owner=False)
+        if not any(row["kind"] == "container" for row in rows):
+            raise OwnershipError("environment container is not confirmed")

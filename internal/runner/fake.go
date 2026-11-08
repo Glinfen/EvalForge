@@ -171,12 +171,11 @@ func readResult(root *os.Root, dir string, e Execution) (Result, bool, error) {
 	if err != nil {
 		return r, true, err
 	}
-	if err = json.Unmarshal(data, &r); err != nil {
+	parsed, err := ParseResult(data, e, nil)
+	if err != nil {
 		return r, true, &PermanentError{Category: "protocol_error"}
 	}
-	if err = r.Validate(e); err != nil {
-		return r, true, &PermanentError{Category: "protocol_error"}
-	}
+	r = parsed.(Result)
 	for _, a := range r.Artifacts {
 		data, err = readBounded(root, dir+"/"+a.Name, a.Size)
 		if err != nil || int64(len(data)) != a.Size || domain.SHA256(data) != a.SHA256 {

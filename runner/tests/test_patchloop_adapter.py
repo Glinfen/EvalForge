@@ -110,7 +110,19 @@ def test_command_is_fixed_argv(request_input, tmp_path):
     argv = command(request_input, tmp_path)
     assert argv[:3] == ["patchloop", "run", "goal ; echo unsafe"]
     assert argv[argv.index("--sandbox")+1] == "local"
+    assert argv[argv.index("--provider")+1] == "deepseek"
+    assert argv[argv.index("--model")+1] == "deepseek-flash"
     assert "--json" in argv and "--non-interactive" in argv
+
+
+def test_vnext_effort_uses_reviewed_provider_binding(tmp_path):
+    from patchloop.providers.config import ProfileResolver
+    # An explicit empty file avoids loading a user's provider configuration.
+    config = tmp_path / "providers.toml"
+    config.write_text("schema_version = 1\n", encoding="utf-8")
+    binding = ProfileResolver().resolve("deepseek", "deepseek-flash", config_path=config)
+    assert binding.model == "deepseek-flash"
+    assert binding.generation.reasoning_effort == "high"
 
 
 def test_recorded_cli_fixture(request_input):
@@ -118,6 +130,18 @@ def test_recorded_cli_fixture(request_input):
     result = Result.initial(request_input)
     parse_cli(ProcessResult(0, fixture.read_bytes(), b""), result)
     assert result.state == "succeeded" and result.cost_usd is None
+
+
+@pytest.mark.parametrize("case,code", [("success", 0), ("approval", 10), ("failure", 1), ("interrupted", 14), ("missing-usage", 0)])
+def test_vnext_native_and_fault_envelopes(request_input, case, code):
+    fixture = Path(__file__).resolve().parents[2] / "testdata/vnext/patchloop" / f"{case}.json"
+    result = Result.initial(request_input)
+    parse_cli(ProcessResult(code, fixture.read_bytes(), b""), result)
+    assert result.cli_exit_code == code
+    if case == "success":
+        assert result.input_tokens == 147697 and result.output_tokens == 1005
+    if case == "missing-usage":
+        assert result.input_tokens is None and result.output_tokens is None
 
 
 def test_redaction_expansion_produces_structured_failure(request_input, tmp_path, monkeypatch):

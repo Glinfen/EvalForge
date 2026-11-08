@@ -53,6 +53,9 @@ type TaskView struct {
 }
 
 func taskView(t domain.Task) (TaskView, error) {
+	if t.ProtocolMajor == 2 {
+		return TaskView{}, problem(404, "not_found", "resource not found")
+	}
 	var snap domain.Snapshot
 	if err := json.Unmarshal(t.InputSnapshot, &snap); err != nil {
 		return TaskView{}, err
@@ -110,6 +113,9 @@ func (s *Service) Attempt(ctx context.Context, id string) (AttemptView, error) {
 	a, err := st.Attempt(ctx, id)
 	if err != nil {
 		return AttemptView{}, translate(err)
+	}
+	if a.ProtocolMajor == 2 {
+		return AttemptView{}, problem(404, "not_found", "resource not found")
 	}
 	t, err := st.Task(ctx, a.TaskID)
 	if err != nil {

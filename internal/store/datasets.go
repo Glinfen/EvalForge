@@ -11,11 +11,13 @@ import (
 
 func (s *Store) SeedDataset(ctx context.Context, raw []byte, sourceSHA string) (domain.Dataset, error) {
 	var m domain.Manifest
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return domain.Dataset{}, err
+	parsed, parseErr := domain.ParseDataset(raw)
+	if parseErr != nil {
+		return domain.Dataset{}, parseErr
 	}
-	if err := m.Validate(); err != nil {
-		return domain.Dataset{}, err
+	var ok bool
+	if m, ok = parsed.(domain.Manifest); !ok {
+		return domain.Dataset{}, domain.ErrProtocolVersion
 	}
 	d := domain.Dataset{ID: uuid.NewString(), Name: m.SuiteID, Version: m.Revision, ManifestSHA256: domain.SHA256(raw), SourceSHA256: sourceSHA, Manifest: m}
 	var id string
@@ -35,7 +37,7 @@ func (s *Store) SeedDataset(ctx context.Context, raw []byte, sourceSHA string) (
 func (s *Store) Dataset(ctx context.Context, id string) (domain.Dataset, error) {
 	var d domain.Dataset
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT id,name,version,manifest_sha256,source_sha256,manifest_json FROM dataset_versions WHERE id=$1`, id).Scan(&d.ID, &d.Name, &d.Version, &d.ManifestSHA256, &d.SourceSHA256, &raw)
+	err := s.db.QueryRow(ctx, `SELECT id,name,version,manifest_sha256,source_sha256,manifest_json FROM dataset_versions WHERE id=$1 AND protocol_major=1`, id).Scan(&d.ID, &d.Name, &d.Version, &d.ManifestSHA256, &d.SourceSHA256, &raw)
 	if err != nil {
 		return d, err
 	}

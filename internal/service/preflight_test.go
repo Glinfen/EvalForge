@@ -1,0 +1,154 @@
+package service
+
+import (
+	"agentcontrolplane/internal/domain"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func catalogFixture(t *testing.T) (catalogState, PreflightInput, time.Time) {
+	t.Helper()
+	raw, err := os.ReadFile("../../testdata/vnext/catalog/fake.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c domain.CatalogRegistration
+	if err = domain.DecodeStrict(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 7, 1, 0, 0, 0, time.UTC)
+	if err = c.Validate(now); err != nil {
+		t.Fatal(err)
+	}
+	d := domain.DatasetV2{ID: "00000000-0000-4000-8000-000000000001", Manifest: c.Datasets[0].Manifest}
+	manifest, _ := domain.CanonicalJSON(d.Manifest)
+	d.ManifestSHA256 = domain.SHA256(manifest)
+	entry := c.Profiles[0]
+	p := domain.ProfileV2{ID: "00000000-0000-4000-8000-000000000002", Name: entry.Name, Revision: entry.Revision, Config: entry.Config, SourceKind: entry.SourceKind, Enabled: true}
+	config, _ := domain.CanonicalJSON(p.Config)
+	p.ConfigSHA256 = domain.SHA256(config)
+	data := catalogState{datasets: []domain.DatasetV2{d}, profiles: []domain.ProfileV2{p}, evaluators: c.Evaluators, preparations: map[string]*domain.Preparation{p.ID: &entry.Preparation}, readiness: map[string]*domain.Readiness{p.ID: {DeploymentID: "mvp", ProfileID: p.ID, ConfigSHA256: p.ConfigSHA256, ExecutorImage: p.Config.ExecutorImage, AdapterVersion: p.Config.Versions.Adapter, CredentialState: "configured", ResourceState: "ready", CheckedAt: now, PreparationSHA256: preparationHash(&entry.Preparation)}}}
+	return data, PreflightInput{DatasetVersionID: d.ID, ProfileIDs: []string{p.ID}, CaseIDs: []string{d.Manifest.Tasks[0].ID}}, now
+}
+func hasIssue(v PreflightView, code string) bool {
+	for _, e := range v.Errors {
+		if e.Code == code {
+			return true
+		}
+	}
+	return false
+}
+func TestPreflightGates(t *testing.T) {
+	tests := []struct {
+		name, code string
+		mutate     func(*catalogState, *PreflightInput, time.Time)
+	}{
+		{"empty_catalog", "dataset_unavailable", func(d *catalogState, _ *PreflightInput, _ time.Time) { d.datasets = nil; d.profiles = nil }},
+		{"stale", "worker_stale", func(d *catalogState, _ *PreflightInput, n time.Time) {
+			d.readiness[d.profiles[0].ID].CheckedAt = n.Add(-121 * time.Second)
+		}},
+		{"future", "worker_stale", func(d *catalogState, _ *PreflightInput, n time.Time) {
+			d.readiness[d.profiles[0].ID].CheckedAt = n.Add(time.Second)
+		}},
+		{"unknown", "worker_unknown", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			d.readiness[d.profiles[0].ID].CredentialState = "unknown"
+		}},
+		{"unconfigured", "credentials_missing", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			d.readiness[d.profiles[0].ID].CredentialState = "unconfigured"
+		}},
+		{"no_worker", "worker_unavailable", func(d *catalogState, _ *PreflightInput, _ time.Time) { d.readiness = map[string]*domain.Readiness{} }},
+		{"new_preparation", "worker_unavailable", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			d.readiness[d.profiles[0].ID].PreparationSHA256 = strings.Repeat("0", 64)
+		}},
+		{"resources", "resources_unavailable", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			d.readiness[d.profiles[0].ID].ResourceState = "not_ready"
+		}},
+		{"unsupported_version", "version_unsupported", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			d.profiles[0].Config.Versions.Harbor = "unknown"
+		}},
+		{"cost_limit", "budget_not_enforceable", func(_ *catalogState, in *PreflightInput, _ time.Time) { in.RequireCostLimit = true }},
+		{"live_trace", "capability_unsupported", func(_ *catalogState, in *PreflightInput, _ time.Time) { in.RequireLiveTrace = true }},
+		{"duplicates", "selection_limit", func(_ *catalogState, in *PreflightInput, _ time.Time) {
+			in.ProfileIDs = append(in.ProfileIDs, in.ProfileIDs[0])
+		}},
+		{"wrong_case", "case_unavailable", func(_ *catalogState, in *PreflightInput, _ time.Time) { in.CaseIDs = []string{"not-in-dataset"} }},
+		{"evaluator", "evaluator_unavailable", func(d *catalogState, _ *PreflightInput, _ time.Time) { d.evaluators = nil }},
+		{"invalid_amount", "budget_invalid", func(_ *catalogState, in *PreflightInput, _ time.Time) { in.MaxTotalCostUSD = "NaN" }},
+		{"prepared", "template_unverified", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			d.preparations[d.profiles[0].ID].State = "prepared"
+		}},
+		{"unattended", "unattended_unverified", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			d.preparations[d.profiles[0].ID].Evidence.Unattended = false
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d, in, now := catalogFixture(t)
+			tc.mutate(&d, &in, now)
+			out := (&Service{}).checkPreflight(in, d, now)
+			if out.Ready || !hasIssue(out, tc.code) {
+				t.Fatalf("want %s: %+v", tc.code, out)
+			}
+		})
+	}
+	d, in, now := catalogFixture(t)
+	d.readiness[d.profiles[0].ID].CheckedAt = now.Add(-ReadinessTTL)
+	if out := (&Service{}).checkPreflight(in, d, now); !out.Ready || out.SampleCount != 1 {
+		t.Fatal(out)
+	}
+}
+func TestAcceptanceIsNarrowException(t *testing.T) {
+	d, in, now := catalogFixture(t)
+	p := &d.profiles[0]
+	p.SourceKind = "real"
+	p.Config.AgentKind = "codex"
+	p.Config.Model = "test-model"
+	p.Config.Provider = "fixture"
+	p.Config.CredentialRef = "SENSITIVE_FIXTURE_API_KEY"
+	prep := d.preparations[p.ID]
+	prep.State = "prepared"
+	prep.Evidence.Source = "administrator"
+	prep.Evidence.Connectivity = "reachable"
+	d.readiness[p.ID].PreparationSHA256 = preparationHash(prep)
+	manifest := &domain.AcceptancePlan{SchemaVersion: "2.0", DeploymentID: "acceptance-fixture", DatasetVersionID: in.DatasetVersionID, ManifestSHA256: d.datasets[0].ManifestSHA256, Profiles: []domain.AcceptanceProfile{{ID: p.ID, ConfigSHA256: p.ConfigSHA256}}, CaseIDs: in.CaseIDs}
+	s := &Service{RealRunsEnabled: true, AcceptanceMode: true, DeploymentID: manifest.DeploymentID, AcceptanceManifest: manifest, AcceptanceManifestSHA256: strings.Repeat("a", 64)}
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "template_unverified") {
+		t.Fatal(out)
+	}
+	in.Purpose = "acceptance"
+	in.AcceptanceManifestSHA256 = s.AcceptanceManifestSHA256
+	if out := s.checkPreflight(in, d, now); !out.Ready || out.SourceKind != "real" {
+		t.Fatal(out)
+	}
+	in.AcceptanceManifestSHA256 = strings.Repeat("b", 64)
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "acceptance_not_authorized") {
+		t.Fatal(out)
+	}
+	in.AcceptanceManifestSHA256 = s.AcceptanceManifestSHA256
+	d.readiness[p.ID].ResourceState = "not_ready"
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "resources_unavailable") {
+		t.Fatal(out)
+	}
+	s.DeploymentID = "mvp"
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "acceptance_not_authorized") {
+		t.Fatal(out)
+	}
+}
+func TestCatalogRedactsPrivateConfiguration(t *testing.T) {
+	d, _, now := catalogFixture(t)
+	d.profiles[0].Config.CredentialRef = "PRIVATE_REFERENCE_API_KEY"
+	d.datasets[0].Manifest.Tasks[0].TaskPath = "private/host/task"
+	d.evaluators[0].Config = json.RawMessage(`{"private_path":"/data/private","key":"PRIVATE_SECRET"}`)
+	raw, err := json.Marshal((&Service{}).catalogView(d, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"PRIVATE_REFERENCE", "private/host", "/data/private", "PRIVATE_SECRET", "credential_ref", "executor_image", "task_path"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("private field escaped: %s", secret)
+		}
+	}
+}

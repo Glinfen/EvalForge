@@ -32,6 +32,7 @@ const (
 )
 
 type Attempt struct {
+	ProtocolMajor     int             `json:"-"`
 	ID                string          `json:"id"`
 	DeploymentID      string          `json:"deployment_id"`
 	LaunchRequestedAt *time.Time      `json:"launch_requested_at"`

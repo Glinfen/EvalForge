@@ -6,6 +6,9 @@
 !migrations/**
 !datasets/**
 !runner/**
+!executor/pyproject.toml
+!executor/uv.lock
+!executor/acp_executor/**
 runner/.venv
 runner/**/__pycache__
 runner/.pytest_cache

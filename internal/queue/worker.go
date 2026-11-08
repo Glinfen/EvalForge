@@ -15,6 +15,21 @@ type Executor interface {
 	ExecuteAttempt(context.Context, string, int64, Complete) error
 }
 
+type ExecutorV2 interface {
+	ExecuteAttemptV2(context.Context, string, int64, Complete) error
+}
+type ExecuteAttemptV2Worker struct {
+	river.WorkerDefaults[ExecuteAttemptV2Args]
+	Executor ExecutorV2
+}
+
+func (w *ExecuteAttemptV2Worker) Work(ctx context.Context, job *river.Job[ExecuteAttemptV2Args]) error {
+	return w.Executor.ExecuteAttemptV2(ctx, job.Args.AttemptID, job.ID, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		return err
+	})
+}
+
 type ExecuteAttemptWorker struct {
 	river.WorkerDefaults[ExecuteAttemptArgs]
 	Executor Executor

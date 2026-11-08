@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.patch -text
 datasets/mvp/manifest.json -text
+# Preserve the raw-byte fingerprints of fixed agent contract fixtures.
+testdata/vnext/codex/*.jsonl -text whitespace=cr-at-eol
+testdata/vnext/patchloop/*.json -text whitespace=cr-at-eol

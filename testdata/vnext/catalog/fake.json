@@ -1,0 +1,103 @@
+{
+  "schema_version": "2.0",
+  "datasets": [
+    {
+      "manifest": {
+        "revision": "1",
+        "schema_version": "2.0",
+        "suite_id": "catalog-fixture",
+        "tasks": [
+          {
+            "baseline_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "environment_image": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "id": "tiny-fix",
+            "instruction": "修复固定示例 <>&",
+            "task_path": "harbor/tiny-fix",
+            "verifier_revision": "fixture-verifier@1"
+          }
+        ]
+      },
+      "source_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "profiles": [
+    {
+      "name": "fixture-fake",
+      "revision": "1",
+      "config": {
+        "agent_kind": "fake",
+        "budget": {
+          "agent_ms": 1000,
+          "hard_ms": 3000,
+          "max_cost_usd": "0.00",
+          "mode": "artifact_verification",
+          "verifier_ms": 1000
+        },
+        "capabilities": {
+          "live_trace": false,
+          "native_trace": true,
+          "resume": false,
+          "structured_output": true
+        },
+        "credential_ref": "",
+        "executor_image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "model": "",
+        "model_parameters": {
+          "reasoning_effort": ""
+        },
+        "network": false,
+        "permission_mode": "autonomous",
+        "provider": "",
+        "schema_version": "2.0",
+        "versions": {
+          "adapter": "acp-fixture-1",
+          "agent": "fixture-1",
+          "harbor": "0.25.0"
+        }
+      },
+      "source_kind": "fake",
+      "enabled": true,
+      "preparation": {
+        "state": "verified",
+        "checked_at": "2026-11-06T00:00:00Z",
+        "evidence": {
+          "dataset_manifest_sha256s": [
+            "d0fae92abe445342c40b13c00bc2b1335bbd49374cdbdebb684ab345e0ffb95a"
+          ],
+          "versions": {
+            "adapter": "acp-fixture-1",
+            "agent": "fixture-1",
+            "harbor": "0.25.0"
+          },
+          "source": "fake_contract",
+          "proof_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "acceptance_manifest_sha256": "",
+          "connectivity": "not_applicable",
+          "unattended": true,
+          "budgets": {
+            "time": "enforced",
+            "tokens": "unsupported",
+            "cost": "estimated"
+          }
+        }
+      }
+    }
+  ],
+  "evaluators": [
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "fixture-verifier",
+      "revision": "1",
+      "code_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "image": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "config": {},
+      "requirements": {},
+      "metrics": [
+        "task.pass"
+      ],
+      "timeout_ms": 1000,
+      "network": false,
+      "uses_model": false
+    }
+  ]
+}

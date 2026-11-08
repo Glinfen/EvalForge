@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>连接与模板 · Agent Control Plane</title><link rel="stylesheet" href="/settings/catalog.css"><script src="/settings/catalog.js" defer></script></head>
+<body><main><header><p class="eyebrow">AGENT CONTROL PLANE</p><h1>连接与模板</h1><p>查看已登记的题集、配置和准备状态。此页面只读。</p><p id="deployment-purpose">加载目录后显示部署用途。</p></header>
+<section aria-labelledby="access"><h2 id="access">访问目录</h2><form id="access-form"><label for="token">平台访问令牌</label><div class="controls"><input id="token" type="password" autocomplete="off" spellcheck="false" required><button type="submit">加载目录</button><button id="clear" type="button">清除</button></div><p class="hint">令牌只用于本次页面请求，不保存到浏览器存储或链接。</p></form><p id="status" role="status" aria-live="polite">输入平台访问令牌后加载目录。</p></section>
+<section><h2>Agent 配置</h2><div class="table-wrap"><table><thead><tr><th>配置与版本</th><th>准备状态</th><th>执行环境检查</th><th>预算与能力</th><th>处理建议</th></tr></thead><tbody id="profiles"></tbody></table></div><p id="empty-profiles">尚未加载配置。</p></section>
+<section><h2>题集</h2><ul id="datasets"></ul><p id="empty-datasets">尚未加载题集。</p></section>
+<section><h2>评分版本</h2><ul id="evaluators"></ul></section>
+<section><h2>管理员准备说明</h2><ol id="instructions"><li>通过服务端受控登记文件准备模板；此页面不接收脚本、插件或密钥上传。</li><li>凭据已配置与模型调用成功分别记录，默认预检不调用模型。</li></ol></section>
+</main></body></html>

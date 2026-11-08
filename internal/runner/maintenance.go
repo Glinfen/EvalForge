@@ -18,7 +18,7 @@ type ContainerRef struct{ ID, AttemptID string }
 // Inventory is for post-commit cleanup only; never infer a business state from
 // these labels. Each removal must reload the database and re-inspect identity.
 func (d *Docker) Inventory(ctx context.Context, after string) ([]ContainerRef, string, error) {
-	raw, err := d.CLI.Run(ctx, nil, "ps", "-a", "--no-trunc", "--filter", "label=acp.deployment_id="+d.DeploymentID, "--format", `{{.ID}} {{.Label "acp.attempt_id"}}`)
+	raw, err := d.CLI.Run(ctx, nil, "ps", "-a", "--no-trunc", "--filter", "label=acp.deployment_id="+d.DeploymentID, "--filter", "label=acp.attempt_id", "--format", `{{.ID}} {{.Label "acp.attempt_id"}}`)
 	if err != nil {
 		return nil, "", err
 	}

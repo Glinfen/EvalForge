@@ -1,27 +1,34 @@
 package config
 
 import (
+	"agentcontrolplane/internal/domain"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
-	Environment         string
-	DatabaseURL         string
-	APIToken            string
-	DataRoot            string
-	DockerDataRoot      string
-	DeploymentID        string
-	CredentialAllowlist string
-	RunnerImage         string
-	WorkerConcurrency   int
-	RealRunsEnabled     bool
-	ListenAddr          string
+	Environment              string
+	DatabaseURL              string
+	APIToken                 string
+	DataRoot                 string
+	DockerDataRoot           string
+	DeploymentID             string
+	CredentialAllowlist      string
+	RunnerImage              string
+	WorkerConcurrency        int
+	RealRunsEnabled          bool
+	ListenAddr               string
+	AcceptanceMode           bool
+	AcceptanceManifest       *domain.AcceptancePlan
+	AcceptanceManifestSHA256 string
+	MinFreeDiskBytes         uint64
 }
 
 var ImageID = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|[^\s]+@sha256:[0-9a-f]{64})$`)
@@ -43,6 +50,20 @@ func Load(role string) (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("ACP_REAL_RUNS_ENABLED must be a boolean")
 	}
+	c.AcceptanceMode, err = strconv.ParseBool(env("ACP_ACCEPTANCE_MODE", "false"))
+	if err != nil {
+		return Config{}, errors.New("ACP_ACCEPTANCE_MODE must be a boolean")
+	}
+	c.MinFreeDiskBytes, err = strconv.ParseUint(env("ACP_MIN_FREE_DISK_BYTES", "1073741824"), 10, 64)
+	if err != nil || c.MinFreeDiskBytes == 0 {
+		return Config{}, errors.New("ACP_MIN_FREE_DISK_BYTES must be positive")
+	}
+	if c.AcceptanceMode && (role == "api" || role == "worker") {
+		c.AcceptanceManifest, c.AcceptanceManifestSHA256, err = loadAcceptance(env("ACP_ACCEPTANCE_MANIFEST", ""))
+		if err != nil {
+			return Config{}, err
+		}
+	}
 	return c, c.Validate(role)
 }
 
@@ -59,6 +80,9 @@ func (c Config) Validate(role string) error {
 	if role == "migrate" {
 		return nil
 	}
+	if role == "seed-v2" {
+		return nil
+	}
 	if role == "seed" {
 		if !ImageID.MatchString(c.RunnerImage) {
 			return errors.New("ACP_RUNNER_IMAGE must be a fixed image ID or digest")
@@ -70,6 +94,9 @@ func (c Config) Validate(role string) error {
 	}
 	if !DeploymentID.MatchString(c.DeploymentID) {
 		return errors.New("ACP_DEPLOYMENT_ID must be a stable lowercase deployment identifier")
+	}
+	if c.AcceptanceMode && (!c.RealRunsEnabled || !strings.HasPrefix(c.DeploymentID, "acceptance-") || c.AcceptanceManifest == nil || c.AcceptanceManifest.DeploymentID != c.DeploymentID) {
+		return errors.New("acceptance mode requires real runs, an isolated acceptance deployment and its fixed manifest")
 	}
 	if c.Environment == "production" && (c.APIToken == "" || c.APIToken == "CHANGE_ME") {
 		return errors.New("ACP_API_TOKEN is required in production")
@@ -105,6 +132,45 @@ func (c Config) Validate(role string) error {
 		}
 	}
 	return nil
+}
+
+func loadAcceptance(path string) (*domain.AcceptancePlan, string, error) {
+	failure := errors.New("invalid or unavailable acceptance manifest")
+	if !filepath.IsAbs(path) {
+		return nil, "", failure
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, "", failure
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, domain.MaxProtocolBytes+1))
+	if err != nil {
+		return nil, "", failure
+	}
+	var plan domain.AcceptancePlan
+	if domain.DecodeStrict(raw, &plan) != nil || plan.SchemaVersion != domain.ProtocolV2 || !domain.ValidID(plan.DatasetVersionID) || !domain.SHA256Pattern.MatchString(plan.ManifestSHA256) || len(plan.Profiles) < 1 || len(plan.Profiles) > 2 || len(plan.CaseIDs) < 1 || len(plan.CaseIDs) > 50 {
+		return nil, "", failure
+	}
+	seen := map[string]bool{}
+	for _, p := range plan.Profiles {
+		if !domain.ValidID(p.ID) || !domain.SHA256Pattern.MatchString(p.ConfigSHA256) || seen[p.ID] {
+			return nil, "", failure
+		}
+		seen[p.ID] = true
+	}
+	seen = map[string]bool{}
+	for _, id := range plan.CaseIDs {
+		if id == "" || seen[id] {
+			return nil, "", failure
+		}
+		seen[id] = true
+	}
+	canonical, err := domain.CanonicalJSON(plan)
+	if err != nil {
+		return nil, "", failure
+	}
+	return &plan, domain.SHA256(canonical), nil
 }
 
 func env(key, fallback string) string {

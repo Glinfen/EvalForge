@@ -19,6 +19,9 @@ func (s *Service) Artifact(ctx context.Context, id, name string) (artifacts.File
 	if err != nil {
 		return artifacts.File{}, translate(err)
 	}
+	if a.ProtocolMajor == 2 {
+		return artifacts.File{}, problem(404, "not_found", "resource not found")
+	}
 	if !a.State.Terminal() {
 		return artifacts.File{}, problem(409, "artifact_not_ready", "attempt is not terminal")
 	}

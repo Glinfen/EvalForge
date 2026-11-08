@@ -32,6 +32,9 @@ func (s *Service) Cancel(ctx context.Context, attemptID string) (CancelResponse,
 	if err != nil {
 		return CancelResponse{}, translate(err)
 	}
+	if a.ProtocolMajor == 2 {
+		return CancelResponse{}, problem(404, "not_found", "resource not found")
+	}
 	task, err := st.Task(ctx, a.TaskID)
 	if err != nil {
 		return CancelResponse{}, translate(err)

@@ -1,0 +1,15 @@
+schema_version = "1.4"
+artifacts = ["/tmp/workspace/answer.txt"]
+
+[agent]
+timeout_sec = 30
+
+[environment]
+docker_image = "python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+cpus = 0.5
+memory_mb = 256
+build_timeout_sec = 60
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 30

@@ -7,3 +7,9 @@ type ExecuteAttemptArgs struct {
 }
 
 func (ExecuteAttemptArgs) Kind() string { return "execute_attempt_v1" }
+
+type ExecuteAttemptV2Args struct {
+	AttemptID string `json:"attempt_id"`
+}
+
+func (ExecuteAttemptV2Args) Kind() string { return "execute_attempt_v2" }

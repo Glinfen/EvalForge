@@ -9,11 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const attemptColumns = `id,task_id,ordinal,river_job_id,state,verdict,error_category,cancel_requested_at,started_at,finished_at,result_json,artifact_manifest,deployment_id,launch_requested_at`
+const attemptColumns = `id,task_id,ordinal,river_job_id,state,verdict,error_category,cancel_requested_at,started_at,finished_at,result_json,artifact_manifest,deployment_id,launch_requested_at,protocol_major`
 
 func scanAttempt(row interface{ Scan(...any) error }) (domain.Attempt, error) {
 	var a domain.Attempt
-	err := row.Scan(&a.ID, &a.TaskID, &a.Ordinal, &a.RiverJobID, &a.State, &a.Verdict, &a.ErrorCategory, &a.CancelRequestedAt, &a.StartedAt, &a.FinishedAt, &a.Result, &a.ArtifactManifest, &a.DeploymentID, &a.LaunchRequestedAt)
+	err := row.Scan(&a.ID, &a.TaskID, &a.Ordinal, &a.RiverJobID, &a.State, &a.Verdict, &a.ErrorCategory, &a.CancelRequestedAt, &a.StartedAt, &a.FinishedAt, &a.Result, &a.ArtifactManifest, &a.DeploymentID, &a.LaunchRequestedAt, &a.ProtocolMajor)
 	return a, err
 }
 
@@ -55,7 +55,7 @@ func (s *Store) BindJob(ctx context.Context, attemptID string, jobID int64) erro
 }
 
 func (s *Store) Datasets(ctx context.Context) ([]domain.Dataset, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,name,version,manifest_sha256,source_sha256,manifest_json FROM dataset_versions ORDER BY name,version,id`)
+	rows, err := s.db.Query(ctx, `SELECT id,name,version,manifest_sha256,source_sha256,manifest_json FROM dataset_versions WHERE protocol_major=1 ORDER BY name,version,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (s *Store) Datasets(ctx context.Context) ([]domain.Dataset, error) {
 }
 
 func (s *Store) Profiles(ctx context.Context) ([]domain.Profile, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,name,revision,config_json,config_sha256,runner_image_id,source_kind,enabled FROM agent_profiles ORDER BY name,revision,id`)
+	rows, err := s.db.Query(ctx, `SELECT id,name,revision,config_json,config_sha256,runner_image_id,source_kind,enabled FROM agent_profiles WHERE protocol_major=1 ORDER BY name,revision,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (s *Store) TaskPage(ctx context.Context, state string, limit int, before *t
 	rows, err := s.db.Query(ctx, `SELECT t.id,t.dataset_version_id,t.case_id,t.profile_id,t.input_snapshot,t.input_sha256,t.created_at,
 	 a.id,a.ordinal,a.state,a.verdict,a.error_category,a.cancel_requested_at,a.started_at,a.finished_at
 	 FROM tasks t JOIN LATERAL (SELECT * FROM attempts WHERE task_id=t.id ORDER BY ordinal DESC LIMIT 1) a ON true
-	 WHERE ($1='' OR a.state=$1) AND ($2::timestamptz IS NULL OR (t.created_at,t.id)<($2,$3::uuid))
+	 WHERE t.protocol_major=1 AND ($1='' OR a.state=$1) AND ($2::timestamptz IS NULL OR (t.created_at,t.id)<($2,$3::uuid))
 	 ORDER BY t.created_at DESC,t.id DESC LIMIT $4`, state, before, beforeID, limit)
 	if err != nil {
 		return nil, err

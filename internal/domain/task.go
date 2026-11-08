@@ -11,6 +11,7 @@ import (
 )
 
 type Task struct {
+	ProtocolMajor    int             `json:"-"`
 	ID               string          `json:"id"`
 	DatasetVersionID string          `json:"dataset_version_id"`
 	CaseID           string          `json:"case_id"`

@@ -2,6 +2,7 @@ package main
 
 import (
 	"agentcontrolplane/internal/config"
+	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/platform"
 	"agentcontrolplane/internal/queue"
 	"agentcontrolplane/internal/runner"
@@ -39,6 +40,9 @@ func run() error {
 		return err
 	}
 	backend := &service.Service{Pool: pool, RealRunsEnabled: c.RealRunsEnabled, DeploymentID: c.DeploymentID}
+	backend.AcceptanceMode = c.AcceptanceMode
+	backend.AcceptanceManifest = c.AcceptanceManifest
+	backend.AcceptanceManifestSHA256 = c.AcceptanceManifestSHA256
 	var credentials []string
 	if c.CredentialAllowlist != "" {
 		for _, name := range strings.Split(c.CredentialAllowlist, ",") {
@@ -57,11 +61,42 @@ func run() error {
 		return fmt.Errorf("River client configuration invalid")
 	}
 	backend.Queue = client
+	harbor, err := runner.NewHarbor(c.DataRoot, c.DockerDataRoot, c.DeploymentID, backend.GuardExecutionV2)
+	if err != nil {
+		return err
+	}
+	backend.Harbor = harbor
+	owner, err := backend.ClaimWorker(ctx)
+	if err != nil {
+		return err
+	}
+	// Close the physical session to release its advisory lock, never return a
+	// still-locked connection to the pool.
+	defer func() { _ = owner.Conn().Close(context.Background()); owner.Release() }()
+	restore, cancelRestore := context.WithTimeout(ctx, 60*time.Second)
+	err = backend.RestoreAdmission(restore, c.WorkerConcurrency, harbor)
+	cancelRestore()
+	if err != nil {
+		return err
+	}
+	monitorCtx, stopMonitor := context.WithCancel(ctx)
+	monitorDone := make(chan struct{})
+	go func() { defer close(monitorDone); service.MonitorWorker(monitorCtx, owner, stop) }()
+	defer func() { stopMonitor(); <-monitorDone }()
 	if err = client.Start(context.Background()); err != nil {
 		return fmt.Errorf("River worker startup failed")
 	}
 	reconciled := make(chan struct{})
 	go func() { defer close(reconciled); backend.RunReconciler(ctx) }()
+	allow := map[string]bool{}
+	for _, name := range credentials {
+		allow[name] = true
+	}
+	readinessDone := make(chan struct{})
+	go func() {
+		defer close(readinessDone)
+		backend.RunReadiness(ctx, service.WorkerReadinessProbe{DataRoot: c.DataRoot, MinFreeDiskBytes: c.MinFreeDiskBytes, CredentialAllowlist: allow})
+	}()
 	slog.Info("Worker ready", "concurrency", c.WorkerConcurrency, "runner", "docker", "deployment_id", c.DeploymentID, "real_runs_enabled", c.RealRunsEnabled)
 	<-ctx.Done()
 	grace, cancelGrace := context.WithTimeout(context.Background(), 5*time.Second)
@@ -76,8 +111,13 @@ func run() error {
 	}
 	select {
 	case <-reconciled:
-	case <-time.After(35 * time.Second):
+	case <-time.After(time.Duration(domain.CleanupGraceMS)*time.Millisecond + 5*time.Second):
 		return fmt.Errorf("reconciler shutdown timed out")
+	}
+	select {
+	case <-readinessDone:
+	case <-time.After(30 * time.Second):
+		return fmt.Errorf("readiness shutdown timed out")
 	}
 	return nil
 }

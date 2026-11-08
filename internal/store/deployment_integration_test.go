@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/platform"
 	"agentcontrolplane/internal/store"
 	"agentcontrolplane/migrations"
@@ -35,8 +36,14 @@ func TestDeploymentMigrationPreservesExistingEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := st.CreateTask(ctx, dataset.ID, dataset.Manifest.Tasks[0].ID, profiles[0].ID)
+	// Construct the pre-upgrade row with the historical schema. Current store
+	// queries intentionally require migrations.Version before serving requests.
+	snapshot, hash, err := domain.BuildSnapshot(dataset, dataset.Manifest.Tasks[0].ID, profiles[0])
 	if err != nil {
+		t.Fatal(err)
+	}
+	task := domain.Task{ID: uuid.NewString()}
+	if _, err = pool.Exec(ctx, `INSERT INTO tasks(id,dataset_version_id,case_id,profile_id,input_snapshot,input_sha256) VALUES($1,$2,$3,$4,$5,$6)`, task.ID, dataset.ID, dataset.Manifest.Tasks[0].ID, profiles[0].ID, snapshot, hash); err != nil {
 		t.Fatal(err)
 	}
 	id := uuid.NewString()

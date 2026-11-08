@@ -1,0 +1,58 @@
+{
+  "schema": "acp-agent-versions/1",
+  "codex": {
+    "version": "0.157.1",
+    "binary_sha256": "8cb0e69e99ff2a158c54815db82d0f2e524d8f301bc30184722cfd1ae5973574",
+    "native_transport": [
+      {
+        "mode": "success",
+        "path": "/responses",
+        "model": "fixture-model",
+        "reasoning": {
+          "effort": "high",
+          "summary": "auto"
+        },
+        "authorization_present": false
+      },
+      {
+        "mode": "failure",
+        "path": "/responses",
+        "model": "fixture-model",
+        "reasoning": {
+          "effort": "high",
+          "summary": "auto"
+        },
+        "authorization_present": false
+      },
+      {
+        "mode": "interrupted",
+        "path": "/responses",
+        "model": "fixture-model",
+        "reasoning": {
+          "effort": "high",
+          "summary": "auto"
+        },
+        "authorization_present": false
+      }
+    ],
+    "platform": "windows-x86_64",
+    "linux_installation": "not_verified"
+  },
+  "harbor": {
+    "version": "0.25.0",
+    "commit": "fdba28fc411e47e8765420a1a063b4918fce3def",
+    "adapter_path": "harbor/agents/installed/codex.py",
+    "adapter_sha256": "3697e51e7b44447e965c83c56dec9197ae1021ea7087f804ca9451d568fbafa5"
+  },
+  "patchloop": {
+    "version": "0.1.0",
+    "source_sha256": "491edf68aa1876d25764682dd8623eced59cd76fea2b3ed4c54190abbeaeea3f",
+    "prepared_files_verified": 214,
+    "files": {
+      "pyproject.toml": "8289d2442059cc65b398deca04a3fed1acc5cbb7e0d8acdb74396961574737a4",
+      "src/patchloop/cli.py": "e2ed46e04b958b1ec729dd28f065d9a3e45bb4f80152ba102f63fc19edaeca30",
+      "src/patchloop/events.py": "6226b65d13b56acb4ec47ea2a60482c803ba3cd6274e34970ee9335dab082099",
+      "src/patchloop/providers/config.py": "fc8a123f917d0a85705584b7c340a57da3487f158e9045851c601d02bd043f9f"
+    }
+  }
+}

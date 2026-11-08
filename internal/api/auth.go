@@ -20,11 +20,13 @@ func writeProblem(c *gin.Context, p *Problem) {
 func businessMiddleware(token string) gin.HandlerFunc {
 	expected := sha256.Sum256([]byte(token))
 	return func(c *gin.Context) {
-		if c.Request.URL.Path != "/api/v1" && !strings.HasPrefix(c.Request.URL.Path, "/api/v1/") {
+		path := c.Request.URL.Path
+		if path != "/api/v1" && !strings.HasPrefix(path, "/api/v1/") && path != "/api/v2" && !strings.HasPrefix(path, "/api/v2/") {
 			c.Next()
 			return
 		}
 		values := c.Request.Header.Values("Authorization")
+		c.Header("Cache-Control", "no-store")
 		provided := ""
 		if len(values) == 1 && strings.HasPrefix(values[0], "Bearer ") {
 			provided = strings.TrimPrefix(values[0], "Bearer ")

@@ -1,0 +1,141 @@
+{
+  "schema": "acp-agent-capabilities/1",
+  "scope": "TASK-02 fixed fixtures; not production readiness",
+  "versions": "versions.json",
+  "provenance": "provenance.json",
+  "agents": {
+    "codex": {
+      "version": "0.157.1",
+      "adapter": "harbor.agents.installed.codex:Codex@0.25.0",
+      "native_schema": "Codex 0.157.1 rollout + exec JSONL (no explicit schema version)",
+      "collection_mode": "post_run_native_rollout",
+      "provider": "Responses-compatible URL in effective config; selected model forwarded",
+      "effort": "reasoning_effort=high compiled to model_reasoning_effort=high; local stub request confirms high",
+      "noninteractive": "codex exec --json; stdin closed",
+      "harbor_permissions": "--dangerously-bypass-approvals-and-sandbox; only inside reviewed external container; not executed by local fixture capture",
+      "capture_permissions": "read-only sandbox + approval_policy=never, separate empty CODEX_HOME, no credentials",
+      "exit": "native success=0, provider rejection=1; item error warnings alone do not determine failure",
+      "cancel": "controller process kill observed; exit 1 alone does not prove cancellation",
+      "approval": "synthetic platform signal only; real Harbor approval behavior not_verified",
+      "linux_cli_installation": "not_verified",
+      "unattended_real_model": "not_verified"
+    },
+    "patchloop": {
+      "version": "0.1.0 + source_sha256 in versions.json",
+      "adapter": "existing runner/acp_runner/patchloop.py command and parse_cli reused in tests",
+      "native_schema": "CLI envelope 1.0; activity is a filtered projection, not the full Session journal",
+      "collection_mode": "post_run_CLI_JSON; events-jsonl provider stream is a distinct source",
+      "provider": "--provider / --model / optional --provider-config",
+      "effort": "provider profile generation.reasoning_effort or declared reasoning_effort_env; no run --reasoning-effort flag",
+      "noninteractive": "--non-interactive --json; restricted operations can still require approval",
+      "permissions": "--allow-write --allow-execute --sandbox local only in ACP container; no automatic approval grant",
+      "exit": {
+        "0": "completed",
+        "1": "failed",
+        "2": "configuration_error",
+        "10": "approval_required",
+        "11": "paused",
+        "12": "conflict",
+        "13": "recovery_required",
+        "14": "cancelled"
+      },
+      "cancel": "exit 14 + cancelled envelope contract; new fixture synthetic, server stop independently proven by B1",
+      "approval": "native exit 10 snapshot; existing successful sample contains human approval interventions",
+      "unattended_real_model": "not_verified"
+    }
+  },
+  "metrics": [
+    {
+      "metric": "model_calls_and_identity",
+      "codex_source": "token_usage_record response_id scoped by session/turn; upstream ATIF api_call_N is converter-local",
+      "patchloop_source": "model.completed request_id; identical approval replay deduplicated, conflicting duplicates rejected",
+      "schema": "versions pinned native schemas -> ATIF-v1.7 Codex / ATIF-v1.8 PatchLoop",
+      "time_domain": "native source order, not ingestion order",
+      "usage_scope": "unique model response/request delta",
+      "missing": "unknown; never manufacture a native request ID from a turn ID"
+    },
+    {
+      "metric": "tool_call_and_execution_success",
+      "codex_source": "rollout response_item function/custom call_id + corresponding output; not covered by native stub success",
+      "patchloop_source": "model.completed.tool_calls.id joined to tool.completed.result.call_id/success/error_kind",
+      "schema": "ATIF ToolCall / ObservationResult; native origin retained",
+      "time_domain": "tool-local duration_ms when explicitly present",
+      "usage_scope": "tool invocation, not model usage",
+      "missing": "pending/not_supported; blocked or absent results are not executed failures"
+    },
+    {
+      "metric": "argument_schema_validity",
+      "codex_source": "selected capture contains no versioned tool schema snapshot",
+      "patchloop_source": "native arguments_error retained, tool schema snapshot absent",
+      "schema": "requires exact tool schema/version; JSON parse success is insufficient",
+      "time_domain": "not_applicable",
+      "usage_scope": "not_applicable",
+      "missing": "not_supported; never assign valid from an absent schema"
+    },
+    {
+      "metric": "input_output_cached_tokens",
+      "codex_source": "token_usage_record.usage response delta; reconcile event_msg.token_count totals and Harbor ATIF",
+      "patchloop_source": "model.completed.usage with explicit reported flags; reconcile CLI report after request_id deduplication",
+      "schema": "ATIF Metrics / FinalMetrics",
+      "time_domain": "request/response scope",
+      "usage_scope": "input includes cached input; cache is a subset; do not add cumulative and delta records",
+      "missing": "unknown/null; explicit zero preserved; partial collection cannot claim complete totals"
+    },
+    {
+      "metric": "cost_usd",
+      "codex_source": "no billing record or pinned tariff in stub capture",
+      "patchloop_source": "native cost_status + pricing_version; report cost is an estimate, not provider billing",
+      "schema": "decimal text in ATIF extra; no unsupported float price recomputation",
+      "time_domain": "same request/accounting scope as usage",
+      "usage_scope": "do not add report total to per-request costs",
+      "missing": "unknown/null; token count alone is not cost evidence"
+    },
+    {
+      "metric": "duration_and_ttft",
+      "codex_source": "rollout timestamp and task duration are native wall-clock/turn observations; stub TTFT not a real request metric",
+      "patchloop_source": "tool result duration_ms is tool-local; selected CLI activity omits request stream clock",
+      "schema": "ATIF timestamp + source-specific extra",
+      "time_domain": "never subtract clocks from different processes; platform monotonic timing added in later tasks",
+      "usage_scope": "not_applicable",
+      "missing": "TTFT not_supported; no inference from first log or first tool event"
+    },
+    {
+      "metric": "guardrails_and_intervention",
+      "codex_source": "native config policy records; approval fault signal synthetic only",
+      "patchloop_source": "approval.waiting approval_id/effect_id/tool_name, CLI runtime_condition and exit code",
+      "schema": "explicit native/platform source identity; keep decision and execution separate",
+      "time_domain": "source event sequence",
+      "usage_scope": "not_applicable",
+      "missing": "unknown/not_supported; silence is not evidence of no violation or no intervention"
+    },
+    {
+      "metric": "task_pass_and_verifier_replay",
+      "codex_source": "agent completion never determines correctness",
+      "patchloop_source": "agent completion never determines correctness",
+      "schema": "Harbor verifier rewards + immutable replay manifest",
+      "time_domain": "separate grade lifecycle",
+      "usage_scope": "zero agent calls during regrade; verifier is not a second attempt",
+      "missing": "evidence_insufficient; missing artifact cannot become a valid false score"
+    }
+  ],
+  "gates": {
+    "B2": {
+      "fixture_contract": "pass",
+      "real_unattended_integration": "not_verified_TASK14"
+    },
+    "B3": {
+      "offline_replay_input_contract": "pass",
+      "server_regrade": "pass",
+      "original_reward": 0,
+      "corrected_reward": 1,
+      "agent_calls_during_regrade": 0,
+      "source_unchanged": true,
+      "missing_artifact_rejected": true,
+      "evidence_archive_sha256": "26d64b6c5beca59fc6f4a3d7fdb896c25474021e500ce1848941db8b5f420a83"
+    },
+    "B4": {
+      "native_sample_reconciliation": "pass",
+      "real_collection_coverage": "not_verified_TASK14"
+    }
+  }
+}

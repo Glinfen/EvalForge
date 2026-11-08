@@ -44,6 +44,9 @@ func run() error {
 		return err
 	}
 	backend := &service.Service{Pool: pool, Queue: client, RealRunsEnabled: c.RealRunsEnabled, DeploymentID: c.DeploymentID, DataRoot: c.DataRoot}
+	backend.AcceptanceMode = c.AcceptanceMode
+	backend.AcceptanceManifest = c.AcceptanceManifest
+	backend.AcceptanceManifestSHA256 = c.AcceptanceManifestSHA256
 	app, err := api.NewServer(c.APIToken, backend, func(ctx context.Context) error {
 		if err := pool.Ping(ctx); err != nil {
 			return err

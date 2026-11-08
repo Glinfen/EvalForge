@@ -34,6 +34,7 @@ func main() {
 type options struct {
 	ProfilesPath string
 	Revision     string
+	CatalogPath  string
 }
 
 func parseArgs(args []string, output io.Writer) (options, error) {
@@ -42,11 +43,32 @@ func parseArgs(args []string, output io.Writer) (options, error) {
 	flags.SetOutput(output)
 	flags.StringVar(&opts.ProfilesPath, "profiles", "", "import only the reviewed real-profile JSON array (no credentials)")
 	flags.StringVar(&opts.Revision, "revision", "1", "immutable revision for the default fake profiles; change when the runner image changes")
+	flags.StringVar(&opts.CatalogPath, "catalog-v2", "", "register a reviewed v2 catalog and preparation evidence atomically")
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
 	if flags.NArg() != 0 {
 		return opts, errors.New("seed: unexpected positional arguments")
+	}
+	catalogSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "catalog-v2" {
+			catalogSet = true
+		}
+	})
+	if catalogSet && opts.CatalogPath == "" {
+		return opts, errors.New("seed: --catalog-v2 requires a file")
+	}
+	if opts.CatalogPath != "" {
+		conflict := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "profiles" || f.Name == "revision" {
+				conflict = true
+			}
+		})
+		if conflict {
+			return opts, errors.New("seed: --catalog-v2 is mutually exclusive with --profiles/--revision")
+		}
 	}
 	if opts.ProfilesPath != "" {
 		var revisionSet bool
@@ -59,7 +81,11 @@ func parseArgs(args []string, output io.Writer) (options, error) {
 }
 
 func run(opts options) error {
-	c, err := config.Load("seed")
+	role := "seed"
+	if opts.CatalogPath != "" {
+		role = "seed-v2"
+	}
+	c, err := config.Load(role)
 	if err != nil {
 		return err
 	}
@@ -79,6 +105,30 @@ func run(opts options) error {
 	}
 	defer tx.Rollback(ctx)
 	s := store.New(tx)
+	if opts.CatalogPath != "" {
+		file, openErr := os.Open(opts.CatalogPath)
+		if openErr != nil {
+			return errors.New("seed: cannot read catalog file")
+		}
+		defer file.Close()
+		raw, readErr := io.ReadAll(io.LimitReader(file, domain.MaxProtocolBytes+1))
+		if readErr != nil {
+			return errors.New("seed: cannot read catalog file")
+		}
+		var supplied domain.CatalogRegistration
+		if domain.DecodeStrict(raw, &supplied) != nil {
+			return errors.New("seed: invalid catalog JSON; only declared non-secret fields accepted")
+		}
+		result, importErr := s.ImportCatalog(ctx, supplied)
+		if importErr != nil {
+			return errors.New("seed: invalid or conflicting catalog; transaction rolled back")
+		}
+		if tx.Commit(ctx) != nil {
+			return errors.New("seed: catalog commit failed")
+		}
+		slog.Info("v2 catalog registered", "datasets", result.Datasets, "profiles", result.Profiles, "evaluators", result.Evaluators)
+		return nil
+	}
 	var d domain.Dataset
 	fakeCount, importedCount := 0, 0
 	if opts.ProfilesPath == "" {

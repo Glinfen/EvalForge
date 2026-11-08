@@ -25,6 +25,6 @@ func (s *Store) CreateTask(ctx context.Context, datasetID, caseID, profileID str
 }
 func (s *Store) Task(ctx context.Context, id string) (domain.Task, error) {
 	var t domain.Task
-	err := s.db.QueryRow(ctx, `SELECT id,dataset_version_id,case_id,profile_id,input_snapshot,input_sha256,created_at FROM tasks WHERE id=$1`, id).Scan(&t.ID, &t.DatasetVersionID, &t.CaseID, &t.ProfileID, &t.InputSnapshot, &t.InputSHA256, &t.CreatedAt)
+	err := s.db.QueryRow(ctx, `SELECT id,dataset_version_id,case_id,profile_id,input_snapshot,input_sha256,created_at,protocol_major FROM tasks WHERE id=$1`, id).Scan(&t.ID, &t.DatasetVersionID, &t.CaseID, &t.ProfileID, &t.InputSnapshot, &t.InputSHA256, &t.CreatedAt, &t.ProtocolMajor)
 	return t, err
 }

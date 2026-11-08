@@ -83,6 +83,7 @@ func (s *Service) removeCompleted(ctx context.Context, e runner.Execution) {
 	}
 }
 func (s *Service) markCleanup(ctx context.Context, id string) {
+	s.Admission.MarkCleanup("attempt:" + id)
 	update, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := store.New(s.Pool).MarkCleanupRequired(update, id); err != nil {

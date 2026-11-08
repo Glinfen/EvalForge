@@ -1,0 +1,1208 @@
+{
+  "schema_version": "1.0",
+  "status": "completed",
+  "outcome": "completed",
+  "runtime_condition": "ended",
+  "error": null,
+  "error_category": null,
+  "task_id": "native-id-1",
+  "session_id": "native-id-2",
+  "report": {
+    "summary": "[native summary redacted]",
+    "tool_calls": 14,
+    "successful_tool_calls": 12,
+    "failed_tool_calls": 2,
+    "input_tokens": 147697,
+    "output_tokens": 1005,
+    "cost_usd": 0.011850760000000002,
+    "cost_status": "estimated",
+    "model_usage_exact": true,
+    "unknown_model_usage_calls": 0,
+    "unknown_usage_attempts": 0,
+    "cache_hit_tokens": 38016,
+    "cache_miss_tokens": 109681,
+    "cache_write_tokens": 0
+  },
+  "activity": [
+    {
+      "sequence": 13,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-3",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-4",
+            "name": "list_files",
+            "arguments": {
+              "pattern": "[redacted]"
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 4028,
+          "output_tokens": 20,
+          "cost_usd": 0.0004128,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 4028,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 15,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-4",
+          "name": "list_files",
+          "arguments": {
+            "path": "[redacted]",
+            "pattern": "[redacted]",
+            "max_files": 200
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "list_files",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 545.2231069994014,
+          "call_id": "native-id-4",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 30,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-5",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-6",
+            "name": "read_file",
+            "arguments": {
+              "path": "[redacted]"
+            },
+            "arguments_error": null
+          },
+          {
+            "id": "native-id-7",
+            "name": "read_file",
+            "arguments": {
+              "path": "[redacted]"
+            },
+            "arguments_error": null
+          },
+          {
+            "id": "native-id-8",
+            "name": "search_text",
+            "arguments": {
+              "query": "[redacted]"
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 5198,
+          "output_tokens": 92,
+          "cost_usd": 0.0005658000000000001,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 5198,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 32,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-6",
+          "name": "read_file",
+          "arguments": {
+            "path": "[redacted]",
+            "start_line": 1,
+            "end_line": null,
+            "max_chars": 20000,
+            "start_offset": 0
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "read_file",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 27.185122000446427,
+          "call_id": "native-id-6",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 35,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-7",
+          "name": "read_file",
+          "arguments": {
+            "path": "[redacted]",
+            "start_line": 1,
+            "end_line": null,
+            "max_chars": 20000,
+            "start_offset": 0
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "read_file",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 14.198319000570336,
+          "call_id": "native-id-7",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 38,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-8",
+          "name": "search_text",
+          "arguments": {
+            "query": "[redacted]",
+            "path": "[redacted]",
+            "pattern": "[redacted]",
+            "case_sensitive": false,
+            "max_results": 50,
+            "regex": false
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "search_text",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 1025.7063539993396,
+          "call_id": "native-id-8",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 53,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-9",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-10",
+            "name": "read_file",
+            "arguments": {
+              "path": "[redacted]",
+              "start_line": 52,
+              "end_line": 105
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 8697,
+          "output_tokens": 37,
+          "cost_usd": 0.00073844,
+          "cache_hit_tokens": 1664,
+          "cache_miss_tokens": 7033,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 55,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-10",
+          "name": "read_file",
+          "arguments": {
+            "path": "[redacted]",
+            "start_line": 52,
+            "end_line": 105,
+            "max_chars": 20000,
+            "start_offset": 0
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "read_file",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 16.26852100071119,
+          "call_id": "native-id-10",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 70,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-11",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-12",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "[redacted]",
+              "edits": [
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                }
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 9658,
+          "output_tokens": 151,
+          "cost_usd": 0.0008915400000000001,
+          "cache_hit_tokens": 1664,
+          "cache_miss_tokens": 7994,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 71,
+      "type": "approval.waiting",
+      "data": {
+        "approval_id": "native-id-13",
+        "effect_id": "native-id-14",
+        "tool_name": "apply_patch"
+      }
+    },
+    {
+      "sequence": 76,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-11",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-12",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "[redacted]",
+              "edits": [
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                }
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 9658,
+          "output_tokens": 151,
+          "cost_usd": 0.0008915400000000001,
+          "cache_hit_tokens": 1664,
+          "cache_miss_tokens": 7994,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 78,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-12",
+          "name": "apply_patch",
+          "arguments": {
+            "path": "[redacted]",
+            "edits": [
+              {
+                "old_text": "[redacted]",
+                "new_text": "[redacted]",
+                "expected_occurrences": 1
+              }
+            ]
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "apply_patch",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 68.37077699947258,
+          "call_id": "native-id-12",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 93,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-15",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-16",
+            "name": "read_file",
+            "arguments": {
+              "path": "[redacted]",
+              "start_line": 1,
+              "end_line": 130
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 10003,
+          "output_tokens": 34,
+          "cost_usd": 0.00056802,
+          "cache_hit_tokens": 4992,
+          "cache_miss_tokens": 5011,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 95,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-16",
+          "name": "read_file",
+          "arguments": {
+            "path": "[redacted]",
+            "start_line": 1,
+            "end_line": 130,
+            "max_chars": 20000,
+            "start_offset": 0
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "read_file",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 15.196166999885463,
+          "call_id": "native-id-16",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 110,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-17",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-18",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "[redacted]",
+              "edits": [
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                },
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                }
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 11395,
+          "output_tokens": 241,
+          "cost_usd": 0.0009144,
+          "cache_hit_tokens": 3840,
+          "cache_miss_tokens": 7555,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 111,
+      "type": "approval.waiting",
+      "data": {
+        "approval_id": "native-id-19",
+        "effect_id": "native-id-20",
+        "tool_name": "apply_patch"
+      }
+    },
+    {
+      "sequence": 116,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-17",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-18",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "[redacted]",
+              "edits": [
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                },
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                }
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 11395,
+          "output_tokens": 241,
+          "cost_usd": 0.0009144,
+          "cache_hit_tokens": 3840,
+          "cache_miss_tokens": 7555,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 118,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-18",
+          "name": "apply_patch",
+          "arguments": {
+            "path": "[redacted]",
+            "edits": [
+              {
+                "old_text": "[redacted]",
+                "new_text": "[redacted]",
+                "expected_occurrences": 1
+              },
+              {
+                "old_text": "[redacted]",
+                "new_text": "[redacted]",
+                "expected_occurrences": 1
+              }
+            ]
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "apply_patch",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 74.18562200018641,
+          "call_id": "native-id-18",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 133,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-21",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-22",
+            "name": "run_tests",
+            "arguments": {
+              "command": [
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]"
+              ],
+              "timeout_seconds": 300,
+              "max_output_chars": 5000
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 11832,
+          "output_tokens": 47,
+          "cost_usd": 0.0012067,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 11832,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 134,
+      "type": "approval.waiting",
+      "data": {
+        "approval_id": "native-id-23",
+        "effect_id": "native-id-24",
+        "tool_name": "run_tests"
+      }
+    },
+    {
+      "sequence": 139,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-21",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-22",
+            "name": "run_tests",
+            "arguments": {
+              "command": [
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]"
+              ],
+              "timeout_seconds": 300,
+              "max_output_chars": 5000
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 11832,
+          "output_tokens": 47,
+          "cost_usd": 0.0012067,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 11832,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 141,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-22",
+          "name": "run_tests",
+          "arguments": {
+            "command": [
+              "[redacted]",
+              "[redacted]",
+              "[redacted]",
+              "[redacted]",
+              "[redacted]"
+            ],
+            "timeout_seconds": 300.0,
+            "max_output_chars": 5000
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "run_tests",
+          "success": false,
+          "error_kind": "test_failure",
+          "duration_ms": 1528.289185000176,
+          "call_id": "native-id-22",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 157,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-25",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-26",
+            "name": "run_tests",
+            "arguments": {
+              "command": [
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]"
+              ],
+              "timeout_seconds": 300,
+              "max_output_chars": 5000
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 12825,
+          "output_tokens": 47,
+          "cost_usd": 0.001306,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 12825,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 158,
+      "type": "approval.waiting",
+      "data": {
+        "approval_id": "native-id-27",
+        "effect_id": "native-id-28",
+        "tool_name": "run_tests"
+      }
+    },
+    {
+      "sequence": 163,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-25",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-26",
+            "name": "run_tests",
+            "arguments": {
+              "command": [
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]",
+                "[redacted]"
+              ],
+              "timeout_seconds": 300,
+              "max_output_chars": 5000
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 12825,
+          "output_tokens": 47,
+          "cost_usd": 0.001306,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 12825,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 165,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-26",
+          "name": "run_tests",
+          "arguments": {
+            "command": [
+              "[redacted]",
+              "[redacted]",
+              "[redacted]",
+              "[redacted]",
+              "[redacted]"
+            ],
+            "timeout_seconds": 300.0,
+            "max_output_chars": 5000
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "run_tests",
+          "success": false,
+          "error_kind": "test_failure",
+          "duration_ms": 1570.2926809999553,
+          "call_id": "native-id-26",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 181,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-29",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-30",
+            "name": "read_file",
+            "arguments": {
+              "path": "[redacted]",
+              "start_line": 85,
+              "end_line": 100
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 13856,
+          "output_tokens": 37,
+          "cost_usd": 0.00035578000000000004,
+          "cache_hit_tokens": 11648,
+          "cache_miss_tokens": 2208,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 183,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-30",
+          "name": "read_file",
+          "arguments": {
+            "path": "[redacted]",
+            "start_line": 85,
+            "end_line": 100,
+            "max_chars": 20000,
+            "start_offset": 0
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "read_file",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 15.239181999277207,
+          "call_id": "native-id-30",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 198,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-31",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-32",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "[redacted]",
+              "edits": [
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                }
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 14373,
+          "output_tokens": 169,
+          "cost_usd": 0.0015218000000000002,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 14373,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 199,
+      "type": "approval.waiting",
+      "data": {
+        "approval_id": "native-id-33",
+        "effect_id": "native-id-34",
+        "tool_name": "apply_patch"
+      }
+    },
+    {
+      "sequence": 204,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-31",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-32",
+            "name": "apply_patch",
+            "arguments": {
+              "path": "[redacted]",
+              "edits": [
+                {
+                  "old_text": "[redacted]",
+                  "new_text": "[redacted]"
+                }
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 14373,
+          "output_tokens": 169,
+          "cost_usd": 0.0015218000000000002,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 14373,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 206,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-32",
+          "name": "apply_patch",
+          "arguments": {
+            "path": "[redacted]",
+            "edits": [
+              {
+                "old_text": "[redacted]",
+                "new_text": "[redacted]",
+                "expected_occurrences": 1
+              }
+            ]
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "apply_patch",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 77.87623799958965,
+          "call_id": "native-id-32",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 221,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-35",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-36",
+            "name": "run_command",
+            "arguments": {
+              "command": [
+                "[redacted]",
+                "[redacted]",
+                "[redacted]"
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 14928,
+          "output_tokens": 31,
+          "cost_usd": 0.0015083000000000002,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 14928,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 222,
+      "type": "approval.waiting",
+      "data": {
+        "approval_id": "native-id-37",
+        "effect_id": "native-id-38",
+        "tool_name": "run_command"
+      }
+    },
+    {
+      "sequence": 227,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-35",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-36",
+            "name": "run_command",
+            "arguments": {
+              "command": [
+                "[redacted]",
+                "[redacted]",
+                "[redacted]"
+              ]
+            },
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 14928,
+          "output_tokens": 31,
+          "cost_usd": 0.0015083000000000002,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 14928,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 229,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-36",
+          "name": "run_command",
+          "arguments": {
+            "command": [
+              "[redacted]",
+              "[redacted]",
+              "[redacted]"
+            ],
+            "timeout_seconds": 30.0,
+            "max_output_chars": 20000
+          },
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "run_command",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 1235.1075159995162,
+          "call_id": "native-id-36",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 244,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-39",
+        "content": "[native content redacted]",
+        "tool_calls": [
+          {
+            "id": "native-id-40",
+            "name": "get_diff",
+            "arguments": {},
+            "arguments_error": null
+          }
+        ],
+        "usage": {
+          "input_tokens": 15168,
+          "output_tokens": 14,
+          "cost_usd": 0.0015238000000000003,
+          "cache_hit_tokens": 0,
+          "cache_miss_tokens": 15168,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    },
+    {
+      "sequence": 246,
+      "type": "tool.completed",
+      "data": {
+        "call": {
+          "id": "native-id-40",
+          "name": "get_diff",
+          "arguments": {},
+          "arguments_error": null
+        },
+        "result": {
+          "tool_name": "get_diff",
+          "success": true,
+          "error_kind": null,
+          "duration_ms": 15.978524000274774,
+          "call_id": "native-id-40",
+          "output": "[native output redacted]"
+        },
+        "diagnostics": {
+          "status": "not_captured_in_fixture"
+        }
+      }
+    },
+    {
+      "sequence": 261,
+      "type": "model.completed",
+      "data": {
+        "request_id": "native-id-41",
+        "content": "[native content redacted]",
+        "tool_calls": [],
+        "usage": {
+          "input_tokens": 15736,
+          "output_tokens": 85,
+          "cost_usd": 0.00033737999999999997,
+          "cache_hit_tokens": 14208,
+          "cache_miss_tokens": 1528,
+          "cache_write_tokens": 0,
+          "input_tokens_reported": true,
+          "output_tokens_reported": true,
+          "cache_hit_tokens_source": "reported",
+          "cache_miss_tokens_source": "derived",
+          "cost_status": "estimated",
+          "pricing_version": "openai-public-2026-11-06-estimate"
+        }
+      }
+    }
+  ]
+}

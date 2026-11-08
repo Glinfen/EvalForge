@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"agentcontrolplane/internal/domain"
 	"log/slog"
 	"time"
 
@@ -11,8 +12,8 @@ import (
 )
 
 const (
-	JobTimeout  = 10 * time.Minute
-	RescueAfter = 12 * time.Minute
+	JobTimeout  = time.Duration(domain.MaxHardMS+domain.CleanupGraceMS)*time.Millisecond + time.Minute
+	RescueAfter = JobTimeout + 2*time.Minute
 	MaxAttempts = 3
 )
 
@@ -46,5 +47,8 @@ func NewWorkerClient(pool *pgxpool.Pool, executor Executor, concurrency int, dep
 	c.Queues = map[string]river.QueueConfig{name: {MaxWorkers: concurrency}}
 	c.Workers = river.NewWorkers()
 	river.AddWorker(c.Workers, &ExecuteAttemptWorker{Executor: executor})
+	if v2, ok := executor.(ExecutorV2); ok {
+		river.AddWorker(c.Workers, &ExecuteAttemptV2Worker{Executor: v2})
+	}
 	return river.NewClient(riverpgxv5.New(pool), c)
 }

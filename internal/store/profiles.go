@@ -40,7 +40,7 @@ func (s *Store) SeedProfile(ctx context.Context, p domain.Profile) (domain.Profi
 func (s *Store) Profile(ctx context.Context, id string) (domain.Profile, error) {
 	var p domain.Profile
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT id,name,revision,config_json,config_sha256,runner_image_id,source_kind,enabled FROM agent_profiles WHERE id=$1`, id).Scan(&p.ID, &p.Name, &p.Revision, &raw, &p.ConfigSHA256, &p.RunnerImageID, &p.SourceKind, &p.Enabled)
+	err := s.db.QueryRow(ctx, `SELECT id,name,revision,config_json,config_sha256,runner_image_id,source_kind,enabled FROM agent_profiles WHERE id=$1 AND protocol_major=1`, id).Scan(&p.ID, &p.Name, &p.Revision, &raw, &p.ConfigSHA256, &p.RunnerImageID, &p.SourceKind, &p.Enabled)
 	if err != nil {
 		return p, err
 	}
