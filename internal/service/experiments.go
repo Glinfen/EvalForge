@@ -86,21 +86,25 @@ func normalizeExperiment(in ExperimentInput) (ExperimentInput, error) {
 	}
 	return in, nil
 }
-func (s *Service) checkSubmission(ctx context.Context, st *store.Store, in PreflightInput) (catalogState, error) {
+func (s *Service) checkSubmission(ctx context.Context, st *store.Store, in PreflightInput) (catalogState, string, error) {
 	data, err := s.loadCatalogFrom(ctx, st)
 	if err != nil {
-		return data, err
+		return data, "", err
 	}
 	check := s.checkPreflight(in, data, time.Now().UTC())
 	if !check.Ready {
-		return data, problem(422, check.Errors[0].Code, check.Errors[0].Message)
+		return data, "", problem(422, check.Errors[0].Code, check.Errors[0].Message)
 	}
-	// The TASK-06 lifecycle is available; real agent registration and prepared
-	// task catalogs remain TASK-07. Never substitute a fixture for a real agent.
 	if check.SourceKind != "fake" {
-		return data, problem(422, "executor_unavailable", "real agent adapter is not registered in this release")
+		for _, id := range in.ProfileIDs {
+			for _, p := range data.profiles {
+				if p.ID == id && !domain.RegisteredAgent(p.Config) {
+					return data, "", problem(422, "executor_unavailable", "agent adapter/version is not registered")
+				}
+			}
+		}
 	}
-	return data, nil
+	return data, check.SourceKind, nil
 }
 
 // Called under the attempt lock before a new execution or create/start RPC.
@@ -115,7 +119,7 @@ func (s *Service) checkExecutionPreflight(ctx context.Context, st *store.Store, 
 	if err = json.Unmarshal(e.Plan, &plan); err != nil {
 		return err
 	}
-	_, err = s.checkSubmission(ctx, st, plan.PreflightInput)
+	_, _, err = s.checkSubmission(ctx, st, plan.PreflightInput)
 	return err
 }
 
@@ -126,7 +130,7 @@ func (s *Service) CreateExperiment(ctx context.Context, key string, input Experi
 	}
 	return idempotent(s, ctx, "POST /api/v2/experiments@"+s.deployment(), key, input, func(tx pgx.Tx) (ExperimentCreated, error) {
 		st := store.New(tx)
-		data, err := s.checkSubmission(ctx, st, input.PreflightInput)
+		data, sourceKind, err := s.checkSubmission(ctx, st, input.PreflightInput)
 		if err != nil {
 			return ExperimentCreated{}, err
 		}
@@ -152,7 +156,7 @@ func (s *Service) CreateExperiment(ctx context.Context, key string, input Experi
 		}
 		plan, _ := domain.CanonicalJSON(input)
 		evaluation, _ := domain.CanonicalJSON(evaluators)
-		e := domain.Experiment{ID: uuid.NewString(), Name: input.Name, Purpose: input.Purpose, AcceptanceManifestSHA256: input.AcceptanceManifestSHA256, DatasetVersionID: input.DatasetVersionID, ProfileIDs: input.ProfileIDs, EvaluationProtocol: evaluation, SourceKind: "fake", Plan: plan}
+		e := domain.Experiment{ID: uuid.NewString(), Name: input.Name, Purpose: input.Purpose, AcceptanceManifestSHA256: input.AcceptanceManifestSHA256, DatasetVersionID: input.DatasetVersionID, ProfileIDs: input.ProfileIDs, EvaluationProtocol: evaluation, SourceKind: sourceKind, Plan: plan}
 		if err = st.InsertExperiment(ctx, e); err != nil {
 			return ExperimentCreated{}, err
 		}
@@ -183,7 +187,7 @@ func (s *Service) enqueueV2(ctx context.Context, tx pgx.Tx, t domain.Task, evalu
 	}
 	snap, ok := parsed.(domain.SnapshotV2)
 	raw, hashErr := domain.CanonicalJSON(t.InputSnapshot)
-	if !ok || t.ProtocolMajor != 2 || hashErr != nil || domain.SHA256(raw) != t.InputSHA256 || snap.SourceKind != "fake" {
+	if !ok || t.ProtocolMajor != 2 || hashErr != nil || domain.SHA256(raw) != t.InputSHA256 || !(snap.SourceKind == "fake" || snap.SourceKind == "real" && domain.RegisteredAgent(snap.Config)) {
 		return SampleCreated{}, problem(422, "executor_unavailable", "invalid or unsupported v2 execution")
 	}
 	a, err := store.CreateAttempt(ctx, tx, t.ID, s.deployment())
@@ -246,7 +250,7 @@ func (s *Service) RetrySample(ctx context.Context, id, key string) (SampleCreate
 		}
 		// Recheck the original fixed selection/acceptance manifest, without rebuilding
 		// this sample's immutable input or adding another planned member.
-		if _, err = s.checkSubmission(ctx, st, plan.PreflightInput); err != nil {
+		if _, _, err = s.checkSubmission(ctx, st, plan.PreflightInput); err != nil {
 			return SampleCreated{}, err
 		}
 		var evaluation EvaluationPlan

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "version": "0.1.0",
+  "base_source_sha256": "491edf68aa1876d25764682dd8623eced59cd76fea2b3ed4c54190abbeaeea3f",
+  "patch": "executor/patches/patchloop-policy-binding.patch",
+  "patch_sha256": "5e95d3975325f117a3adf872c7e65d96df8e388eb71b1feb60d8c56f7e4373eb",
+  "source_sha256": "9b0db124ab795541db358fa4427d2fee52f5dd0627afa26c3fdf41470d81fe75",
+  "adapter": "acp-patchloop-9b0db124ab79-1",
+  "scope": "Rebind frozen CLI policy configuration to the effective gateway version; persisted rules and grants retain original bindings."
+}

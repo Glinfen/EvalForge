@@ -217,6 +217,13 @@ func (s *Service) FinalizeV2(ctx context.Context, e runner.ExecutionV2, result r
 	if err := result.Validate(e.Run); err != nil {
 		return err
 	}
+	// File hashing and event batches happen before the short business transaction.
+	// A failed DB commit reuses published hashes and immutable source offsets.
+	var collectErr error
+	result, collectErr = s.collectEvidence(ctx, e, result)
+	if collectErr != nil {
+		return collectErr
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	tx, err := s.Pool.Begin(ctx)

@@ -4,3 +4,9 @@ datasets/mvp/manifest.json -text
 # Preserve the raw-byte fingerprints of fixed agent contract fixtures.
 testdata/vnext/codex/*.jsonl -text whitespace=cr-at-eol
 testdata/vnext/patchloop/*.json -text whitespace=cr-at-eol
+datasets/harbor-mvp/**/fixture/** -text whitespace=cr-at-eol
+datasets/real-subset/**/upstream-test.sh -text whitespace=cr-at-eol
+datasets/real-subset/**/swan_log_parsers.py -text whitespace=cr-at-eol
+datasets/real-subset/**/config.json -text whitespace=cr-at-eol
+datasets/real-subset/**/instruction.md -text whitespace=cr-at-eol
+executor/patches/*.patch -text

@@ -66,6 +66,12 @@ func run() error {
 		return err
 	}
 	backend.Harbor = harbor
+	harbor.CollectLive = backend.CollectLiveEvidence
+	harbor.RealRunsEnabled = c.RealRunsEnabled
+	harbor.CredentialAllowlist = map[string]bool{}
+	for _, name := range credentials {
+		harbor.CredentialAllowlist[name] = true
+	}
 	owner, err := backend.ClaimWorker(ctx)
 	if err != nil {
 		return err

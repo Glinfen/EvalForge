@@ -20,7 +20,7 @@ from acp_executor.resources import Docker, OwnershipError, inventory
 
 class HarborEnvironment(DockerEnvironment):
     def __init__(self, *, acp_owner: dict, acp_shared: str, acp_trial_name: str,
-                 acp_barrier: str | None = None, session_id: str,
+                 acp_barrier: str | None = None, acp_policy: dict | None = None, session_id: str,
                  keep_containers: bool = True, **kwargs):
         if importlib.metadata.version("harbor") != HARBOR_VERSION:
             raise ValueError("unsupported Harbor version")
@@ -29,6 +29,7 @@ class HarborEnvironment(DockerEnvironment):
         if not self.acp_shared.is_absolute() or self.acp_shared.resolve() != self.acp_shared:
             raise ValueError("shared path must be absolute and free of symlinks")
         self.acp_barrier = acp_barrier
+        self.acp_policy = acp_policy
         if session_id == f"{acp_trial_name}__env":
             self.acp_role = "agent"
         elif session_id == f"{acp_trial_name}__verifier__trial":
@@ -51,7 +52,14 @@ class HarborEnvironment(DockerEnvironment):
             if policy is not None and policy.network_mode.value != "public":
                 raise ValueError("dynamic networks/sidecars are outside this gate")
         fixed_image(config.docker_image)
-        kwargs.update(override_cpus=0.5, override_memory_mb=256, auto_mounting=True)
+        if acp_policy is not None and (set(acp_policy) != {"network", "workspace", "agent_kind", "agent_version", "patchloop_source"}
+                or type(acp_policy["network"]) is not bool or acp_policy["agent_kind"] not in {"codex", "patchloop"}
+                or acp_policy["workspace"] != "/workspace/repo"):
+            raise ValueError("unregistered runtime policy")
+        real = acp_policy is not None
+        cpus, memory, pids = (1, 2048, 256) if real else (0.5, 256, 64)
+        internal = not (real and self.acp_role == "agent" and acp_policy["network"])
+        kwargs.update(override_cpus=cpus, override_memory_mb=memory, auto_mounting=True)
         project = self.acp_owner.project(self.acp_role)
         super().__init__(session_id=project, keep_containers=True, **kwargs)
         if self._enable_egress_control:
@@ -73,7 +81,8 @@ class HarborEnvironment(DockerEnvironment):
             "image": config.docker_image, "image_id": None,
             "mounts": mounts + [{"type": "volume", "source": f"{project}-scratch",
                                   "target": "/scratch"}],
-            "nano_cpus": 500_000_000, "memory_bytes": 268_435_456, "pids_limit": 64,
+            "nano_cpus": int(cpus * 1_000_000_000), "memory_bytes": memory * 1024 * 1024, "pids_limit": pids,
+            "network_internal": internal,
             "create": "not_requested", "start": "not_requested",
         }
         labels = self.acp_owner.labels(self.acp_role)
@@ -81,14 +90,16 @@ class HarborEnvironment(DockerEnvironment):
         atomic_json(self.acp_overlay, {
             "services": {"main": {
                 "container_name": self.acp_plan["names"]["container"], "labels": labels,
-                "user": "10001:10001", "cpus": 0.5, "mem_limit": "256m",
-                "memswap_limit": "256m", "pids_limit": 64, "init": True,
+                "user": "10001:10001", "cpus": cpus, "mem_limit": f"{memory}m",
+                "memswap_limit": f"{memory}m", "pids_limit": pids, "init": True,
                 "security_opt": ["no-new-privileges:true"], "restart": "no",
-                "pull_policy": "never", "working_dir": "/tmp",
+                "pull_policy": "never", "working_dir": acp_policy["workspace"] if real else "/tmp",
+                **({"environment": {"CODEX_HOME": "/installed-agent/codex-home"}}
+                   if real and self.acp_role == "agent" and acp_policy["agent_kind"] == "codex" else {}),
                 "volumes": [{"type": "volume", "source": "scratch", "target": "/scratch"}],
                 "networks": ["default"],
             }},
-            "networks": {"default": {"name": f"{project}-net", "internal": True, "labels": labels}},
+            "networks": {"default": {"name": f"{project}-net", "internal": internal, "labels": labels}},
             "volumes": {"scratch": {"name": f"{project}-scratch", "labels": labels}},
         })
         self.acp_intent = self.acp_shared / "intents" / f"{self.acp_role}.json"
@@ -110,6 +121,11 @@ class HarborEnvironment(DockerEnvironment):
             raise ValueError("required fixture image is not installed")
         if image["Config"].get("Volumes"):
             raise ValueError("implicit anonymous image volumes are not supported")
+        if self.acp_policy:
+            labels = image["Config"].get("Labels") or {}
+            if (labels.get("acp.patchloop_source") != self.acp_policy["patchloop_source"]
+                    or labels.get("acp.codex_version") != "0.157.1"):
+                raise ValueError("task image lacks the pinned agent toolchain")
         self.acp_plan["image_id"] = image["Id"]
         # Refuse any stale resource rather than calling Harbor's startup down.
         if await asyncio.to_thread(inventory, docker, self.acp_owner, [self.acp_plan], scan_owner=False):
@@ -117,6 +133,22 @@ class HarborEnvironment(DockerEnvironment):
         atomic_json(self.acp_intent, self.acp_plan)
         event(self.acp_shared, self.acp_role, "environment_planned", plan=self.acp_plan)
         await super().start(force_build=False)
+        if self.acp_policy and self.acp_role == "agent" and self.acp_policy["agent_kind"] == "codex":
+            from acp_executor.catalog import CODEX_BINARY_SHA256
+            home = await self.exec("mkdir -p /installed-agent/codex-home", timeout_sec=10)
+            if home.return_code:
+                raise ValueError("Codex home is not writable")
+            executable = await self.exec("command -v codex", timeout_sec=10)
+            if executable.return_code or (executable.stdout or "").strip() != "/opt/acp/codex/bin/codex":
+                raise ValueError("Codex executable is not the pinned binary")
+            fingerprint = await self.exec("sha256sum /opt/acp/codex/bin/codex", timeout_sec=15)
+            if fingerprint.return_code or not (fingerprint.stdout or "").startswith(CODEX_BINARY_SHA256 + " "):
+                raise ValueError("preinstalled Codex fingerprint mismatch")
+            # Harbor's native adapter parses merged stdout/stderr too. Require
+            # clean output so a warning cannot trigger its installer fallback.
+            version = await self.exec("codex --version", timeout_sec=10)
+            if version.return_code or (version.stdout or "").strip() != "codex-cli " + self.acp_policy["agent_version"]:
+                raise ValueError("preinstalled Codex version mismatch; runtime install is forbidden")
 
     async def _run_docker_compose_command(self, command: list[str], **kwargs) -> ExecResult:
         if command[0] == "down":

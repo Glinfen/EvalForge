@@ -7,6 +7,10 @@ RUN pip install --no-cache-dir uv==0.12.5
 WORKDIR /opt/acp
 COPY executor/pyproject.toml executor/uv.lock executor/
 COPY executor/acp_executor executor/acp_executor
+COPY runner/acp_runner/__init__.py runner/acp_runner/redact.py /opt/acp/shared/acp_runner/
+ENV PYTHONPATH=/opt/acp/shared
+ARG AGENT_BINDINGS=executor/agent-bindings.example.json
+COPY ${AGENT_BINDINGS} /opt/acp/agent-bindings.json
 ENV UV_PROJECT_ENVIRONMENT=/opt/acp/venv UV_PYTHON_DOWNLOADS=never
 RUN uv sync --project executor --frozen --no-dev --no-editable
 ENV PATH=/opt/acp/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp/acp-home LITELLM_LOCAL_MODEL_COST_MAP=True

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"agentcontrolplane/internal/service"
 	"agentcontrolplane/internal/store"
 	"agentcontrolplane/internal/testutil"
+	traceingest "agentcontrolplane/internal/trace"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -380,6 +383,83 @@ func TestV2RecoveryIgnoresRevokedLaunchReadiness(t *testing.T) {
 	after := e.current(t)
 	if after.Attempt.State != domain.Succeeded || *after.Launch != *before.Launch || after.Run.InputSHA256 != before.Run.InputSHA256 || e.s.Admission.Count() != 0 {
 		t.Fatal("recovery changed the input/deadline or failed to finalize")
+	}
+}
+
+func TestV2CollectionInvalidUnicodeFinalizes(t *testing.T) {
+	for _, name := range []string{"event", "node"} {
+		t.Run(name, func(t *testing.T) {
+			e := newExecutionEnvV2(t)
+			e.claim(t)
+			e.s.Harbor = &controlLifecycleV2{}
+			if err := e.s.GuardExecutionV2(e.ctx, e.e, runner.ControlStop, func(context.Context, runner.ExecutionV2) (runner.ObservationV2, error) {
+				return runner.ObservationV2{State: "stopped"}, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			root, err := traceingest.OwnerRoot(e.s.DataRoot, "mvp", e.e.Run.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.MkdirAll(filepath.Join(root, "shared", "snapshots", "test"), 0750); err != nil {
+				t.Fatal(err)
+			}
+			source := "native:nul:epoch-1"
+			content := "ordinary output"
+			if name == "event" {
+				content = "binary\x00output"
+			}
+			raw, err := domain.CanonicalJSON(map[string]any{"schema": "acp.trace/1", "attempt_id": e.e.Attempt.ID, "source_id": source, "source_seq": 0, "payload": map[string]string{"content": content}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = append(raw, '\n')
+			partial, err := domain.CanonicalJSON(map[string]any{"schema": "acp.collection/1", "attempt_id": e.e.Attempt.ID, "guardrail_events": []any{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			role, schema, collectionState := "trace_manifest", "unavailable", "partial"
+			if name == "node" {
+				role, schema, collectionState = "atif", "ATIF-v1.8", "error"
+				partial = []byte(`{"schema_version":"ATIF-v1.8","trajectory_id":"t","session_id":"t","agent":{"name":"fixture","version":"1"},"steps":[{"step_id":1,"source":"agent","message":"","tool_calls":[{"tool_call_id":"bad\u0000id","function_name":"read","arguments":{}}]}]}`)
+			}
+			candidate := func(role, name string, data []byte) traceingest.Candidate {
+				t.Helper()
+				path := "shared/snapshots/test/" + name
+				if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(path)), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				id := uuid.NewString()
+				return traceingest.Candidate{Artifact: domain.ArtifactV2{ID: id, Owner: e.e.Run.Owner, Role: role, Path: "published/" + id, Size: int64(len(data)), SHA256: domain.SHA256(data), State: "staged", RedactionVersion: "test"}, SourcePath: path, Name: name}
+			}
+			native, projection := candidate("raw_trace", "events.jsonl", raw), candidate(role, "partial.json", partial)
+			m := traceingest.Manifest{Schema: "acp.collection/1", AttemptID: e.e.Attempt.ID, Converter: "test-1", ATIFSchema: schema, NativeDelivery: "terminal", Coverage: "complete", Reasons: []string{}, GuardrailEvents: []json.RawMessage{}, Artifacts: []traceingest.Candidate{native, projection}, TraceArtifactID: projection.Artifact.ID,
+				Sources: []domain.TraceSource{{SourceID: source, Identity: source, Path: native.SourcePath, FinalSeq: 0, ByteLength: int64(len(raw)), SHA256: domain.SHA256(raw)}}}
+			manifest, err := domain.CanonicalJSON(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(root, "shared", "collection.json"), manifest, 0600); err != nil {
+				t.Fatal(err)
+			}
+			result, err := (runner.FakeV2{}).Result(e.e.Run, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			completed := false
+			if err = e.s.FinalizeV2(e.ctx, e.e, result, func(context.Context, pgx.Tx) error { completed = true; return nil }); err != nil {
+				t.Fatal("permanent collection fault prevented business finalization", err)
+			}
+			view, err := e.s.AttemptV2(e.ctx, e.e.Attempt.ID)
+			if err != nil || !completed || view.State != domain.Succeeded || view.EvaluationState != "succeeded" || view.CollectionState != collectionState || view.TraceCompleteness != "gapped" || e.s.Admission.Count() != 0 || len(view.Artifacts) != 2 {
+				t.Fatalf("execution/collection facts or occupancy incorrect: %+v completed=%t owners=%d err=%v", view, completed, e.s.Admission.Count(), err)
+			}
+			file, err := e.s.ArtifactV2(e.ctx, native.Artifact.ID)
+			if err != nil {
+				t.Fatal("original evidence must remain published", err)
+			}
+			file.Close()
+		})
 	}
 }
 

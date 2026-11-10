@@ -1,0 +1,45 @@
+{
+  "version": "0.157.1",
+  "platform": "linux-x64",
+  "package_url": "https://registry.npmjs.org/@openai/codex/-/codex-0.157.1-linux-x64.tgz",
+  "package_integrity": "sha512-Eac8XlC0nCXSeUjDU9l8yLJ6P9evv1mO+AnvILoNwlegBC7B3AVXqJ05QcMhQX7RcJ3Lk2618ykCb2X2ui8VAQ==",
+  "package_sha256": "7f12677740f439fe4884c7031d9d703e571cecf5ea9fa3a05abd1bbccc2162a8",
+  "files": [
+    {
+      "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap",
+      "name": "codex-resources/bwrap",
+      "sha256": "77360cb751ccedc5971391444ac86a8a33c15b04d6b4a6fe45f5d25496e62c4c",
+      "bytes": 529776
+    },
+    {
+      "archive_path": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
+      "name": "bin/codex",
+      "sha256": "3e2584f3f3829a43a0495011a1cecb2facbe64a2403e2b682351fd9c2983f970",
+      "bytes": 285340072
+    },
+    {
+      "archive_path": "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host",
+      "name": "bin/codex-code-mode-host",
+      "sha256": "67b86142bac5cead11b8420cf32d3a2bf88c8868d71733f351ed7c5d95a953e0",
+      "bytes": 73962384
+    },
+    {
+      "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-path/rg",
+      "name": "codex-path/rg",
+      "sha256": "e62198eb19b136b88c330af83647b5a962cb99b6b1f066758568f12de1974849",
+      "bytes": 5408904
+    },
+    {
+      "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-resources/zsh/bin/zsh",
+      "name": "codex-resources/zsh/bin/zsh",
+      "sha256": "67faaaa89242c4a332e16e508a1977cffc24bf7fca31d4411cdfd101f3831ef3",
+      "bytes": 898480
+    },
+    {
+      "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-package.json",
+      "name": "codex-package.json",
+      "sha256": "f2902083d9f7c8973a50bab94aa45dc21e4a291640dae0ddde312e0d94476ddc",
+      "bytes": 205
+    }
+  ]
+}

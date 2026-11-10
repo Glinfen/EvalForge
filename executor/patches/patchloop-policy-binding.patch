@@ -1,0 +1,40 @@
+--- a/src/patchloop/cli.py
++++ b/src/patchloop/cli.py
+@@ -588,7 +588,7 @@
+         policy_extension=configuration.enabled,
+         configuration_fingerprint=configuration.fingerprint,
+     )
+-    policy.rules = configuration.rules_for(policy.version)
++    policy.configuration_rule_loader = configuration.rules_for
+     return policy
+ 
+ 
+--- a/src/patchloop/tools/gateway.py
++++ b/src/patchloop/tools/gateway.py
+@@ -81,6 +81,7 @@
+         self.approval_handler = approval_handler
+         self.policy_extension = policy_extension
+         self.rules = rules
++        self.configuration_rule_loader: Callable[[str], tuple[PolicyRule, ...]] | None = None
+         self.configuration_fingerprint = configuration_fingerprint
+         self.capabilities: dict[str, str] = {}
+         self.contract_version = "legacy_v1"
+@@ -88,6 +89,18 @@
+         self.tool_recovery_policy = "legacy_limits_v1"
+         self.rule_loader: Callable[[str], list[PolicyRule]] | None = None
+         self.engine = PolicyEngine()
++
++    @property
++    def rules(self) -> tuple[PolicyRule, ...]:
++        # Both preparation and transactional claim read this frozen snapshot
++        # at the effective gateway version. Persisted rules/grants are separate.
++        if self.configuration_rule_loader is not None:
++            return (*self._rules, *self.configuration_rule_loader(self.version))
++        return self._rules
++
++    @rules.setter
++    def rules(self, value: tuple[PolicyRule, ...]) -> None:
++        self._rules = value
+ 
+     def allows(self, tool: Tool) -> bool:
+         return tool.permission in self.allowed_permissions

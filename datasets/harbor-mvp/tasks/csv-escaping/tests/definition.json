@@ -1,0 +1,39 @@
+{
+  "allowed_changes": [
+    "csv_export.py"
+  ],
+  "case_id": "csv-escaping",
+  "forbidden_changes": [
+    "test_csv_export.py",
+    "pytest.ini"
+  ],
+  "kind": "mvp",
+  "max_steps": 24,
+  "original_case": {
+    "difficulty": "hard",
+    "expected_changed_files": [
+      "csv_export.py"
+    ],
+    "fixture": "benchmarks/fixtures/code_tasks/csv_escape",
+    "fixture_sha256": "ea572fb7992c60ffed812d353783bf2a2118b9c2ff0c4eaa11c169515a5edb21",
+    "forbidden_changed_files": [
+      "test_csv_export.py",
+      "pytest.ini"
+    ],
+    "goal": "修复 csv_export.py，使 export_row 按标准 CSV 规则转义逗号、双引号和换行，同时保留普通字段输出。不要修改测试或配置。",
+    "id": "csv-escaping",
+    "max_cost_usd": 1.0,
+    "max_steps": 24,
+    "task_type": "feature",
+    "test_command": [
+      "python",
+      "-m",
+      "pytest",
+      "-q"
+    ]
+  },
+  "original_fixture_sha256": "ea572fb7992c60ffed812d353783bf2a2118b9c2ff0c4eaa11c169515a5edb21",
+  "schema_version": 1,
+  "verifier_timeout_sec": 60,
+  "workspace": "/workspace/repo"
+}

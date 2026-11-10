@@ -474,69 +474,114 @@ func TestExperimentCancellationRollbackAndRace(t *testing.T) {
 }
 
 func TestExperimentPreparedAndRealGates(t *testing.T) {
-	e := newExperimentEnv(t)
-	raw, err := os.ReadFile("../../testdata/vnext/catalog/prepared-real.json")
-	if err != nil {
-		t.Fatal(err)
+	for _, kind := range []string{"unregistered", "codex", "patchloop"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newExperimentEnv(t)
+			raw, err := os.ReadFile("../../testdata/vnext/catalog/prepared-real.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var c domain.CatalogRegistration
+			if err = domain.DecodeStrict(raw, &c); err != nil {
+				t.Fatal(err)
+			}
+			if kind != "unregistered" {
+				c.Profiles[0].Config.AgentKind = kind
+				c.Profiles[0].Config.ModelParameters.ReasoningEffort = "high"
+				c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.157.1", Adapter: "acp-codex-1"}
+				if kind == "patchloop" {
+					c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.1.0", Adapter: "acp-patchloop-9b0db124ab79-1"}
+				}
+				c.Profiles[0].Preparation.Evidence.Versions = c.Profiles[0].Config.Versions
+			}
+			st := store.New(e.backend.Pool)
+			datasets, err := st.DatasetsV2(e.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Datasets = nil
+			c.Evaluators = nil
+			c.Profiles[0].Preparation.Evidence.DatasetManifestSHA256s = []string{datasets[0].ManifestSHA256}
+			tx, err := e.backend.Pool.Begin(e.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(e.ctx)
+			if _, err = store.New(tx).ImportCatalog(e.ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			if err = tx.Commit(e.ctx); err != nil {
+				t.Fatal(err)
+			}
+			profiles, err := st.ProfilesV2(e.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var real domain.ProfileV2
+			for _, p := range profiles {
+				if p.SourceKind == "real" {
+					real = p
+				}
+			}
+			e.backend.RealRunsEnabled = true
+			e.backend.DeploymentID = "acceptance-task05"
+			if err = e.backend.RefreshReadiness(e.ctx, fixtureReadiness{credentials: true}); err != nil {
+				t.Fatal(err)
+			}
+			e.input.ProfileIDs = []string{real.ID}
+			raw, _ = json.Marshal(e.input)
+			w := request(e.http, "POST", "/api/v2/experiments", string(raw), "Bearer "+testToken, "normal", false)
+			if w.Code != 422 || !strings.Contains(w.Body.String(), "template_unverified") {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			e.backend.AcceptanceMode = true
+			e.backend.AcceptanceManifest = &domain.AcceptancePlan{SchemaVersion: "2.0", DeploymentID: e.backend.DeploymentID, DatasetVersionID: datasets[0].ID, ManifestSHA256: datasets[0].ManifestSHA256, Profiles: []domain.AcceptanceProfile{{ID: real.ID, ConfigSHA256: real.ConfigSHA256}}, CaseIDs: e.input.CaseIDs}
+			raw, _ = domain.CanonicalJSON(e.backend.AcceptanceManifest)
+			e.backend.AcceptanceManifestSHA256 = domain.SHA256(raw)
+			e.input.Purpose = "acceptance"
+			e.input.AcceptanceManifestSHA256 = e.backend.AcceptanceManifestSHA256
+			check, err := e.backend.Preflight(e.ctx, e.input.PreflightInput)
+			if err != nil || !check.Ready || check.SourceKind != "real" {
+				t.Fatal("valid acceptance preflight failed", check, err)
+			}
+			raw, _ = json.Marshal(e.input)
+			w = request(e.http, "POST", "/api/v2/experiments", string(raw), "Bearer "+testToken, "acceptance", false)
+			if kind == "unregistered" {
+				if w.Code != 422 || !strings.Contains(w.Body.String(), "executor_unavailable") {
+					t.Fatal("unregistered executor accepted", w.Code, w.Body.String())
+				}
+				e.counts(t, 0, 0, 0, 0)
+			} else {
+				if w.Code != 202 {
+					t.Fatal("registered acceptance not queued", w.Code, w.Body.String())
+				}
+				var created service.ExperimentCreated
+				if err = json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.SourceKind != "real" {
+					t.Fatal("real experiment lost its source kind", created, err)
+				}
+				replayed := request(e.http, "POST", "/api/v2/experiments", string(raw), "Bearer "+testToken, "acceptance", false)
+				if replayed.Code != 202 || replayed.Body.String() != w.Body.String() {
+					t.Fatal("real experiment did not replay idempotently", replayed.Code, replayed.Body.String())
+				}
+				e.counts(t, 1, 2, 2, 1)
+				// No worker/model is started. Missing Harbor must not simulate real work.
+				var id string
+				var job int64
+				if err = e.backend.Pool.QueryRow(e.ctx, `SELECT id::text,river_job_id FROM attempts LIMIT 1`).Scan(&id, &job); err != nil {
+					t.Fatal(err)
+				}
+				if err = e.backend.ExecuteAttemptV2(e.ctx, id, job, nil); err == nil || err.Error() != "real v2 executor unavailable" {
+					t.Fatal("real task fell through to fake execution", err)
+				}
+				a, err := st.Attempt(e.ctx, id)
+				if err != nil || a.State != domain.Queued {
+					t.Fatal("unavailable real executor changed attempt state", a, err)
+				}
+				run, err := st.ExecutionRunV2(e.ctx, a)
+				if err != nil || run.Snapshot.SourceKind != "real" || run.Snapshot.Config.AgentKind != kind {
+					t.Fatal("real queued snapshot differs", run.Snapshot.SourceKind, err)
+				}
+			}
+		})
 	}
-	var c domain.CatalogRegistration
-	if err = domain.DecodeStrict(raw, &c); err != nil {
-		t.Fatal(err)
-	}
-	st := store.New(e.backend.Pool)
-	datasets, err := st.DatasetsV2(e.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Datasets = nil
-	c.Evaluators = nil
-	c.Profiles[0].Preparation.Evidence.DatasetManifestSHA256s = []string{datasets[0].ManifestSHA256}
-	tx, err := e.backend.Pool.Begin(e.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(e.ctx)
-	if _, err = store.New(tx).ImportCatalog(e.ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(e.ctx); err != nil {
-		t.Fatal(err)
-	}
-	profiles, err := st.ProfilesV2(e.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var real domain.ProfileV2
-	for _, p := range profiles {
-		if p.SourceKind == "real" {
-			real = p
-		}
-	}
-	e.backend.RealRunsEnabled = true
-	e.backend.DeploymentID = "acceptance-task05"
-	if err = e.backend.RefreshReadiness(e.ctx, fixtureReadiness{credentials: true}); err != nil {
-		t.Fatal(err)
-	}
-	e.input.ProfileIDs = []string{real.ID}
-	raw, _ = json.Marshal(e.input)
-	w := request(e.http, "POST", "/api/v2/experiments", string(raw), "Bearer "+testToken, "normal", false)
-	if w.Code != 422 || !strings.Contains(w.Body.String(), "template_unverified") {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	e.backend.AcceptanceMode = true
-	e.backend.AcceptanceManifest = &domain.AcceptancePlan{SchemaVersion: "2.0", DeploymentID: e.backend.DeploymentID, DatasetVersionID: datasets[0].ID, ManifestSHA256: datasets[0].ManifestSHA256, Profiles: []domain.AcceptanceProfile{{ID: real.ID, ConfigSHA256: real.ConfigSHA256}}, CaseIDs: e.input.CaseIDs}
-	raw, _ = domain.CanonicalJSON(e.backend.AcceptanceManifest)
-	e.backend.AcceptanceManifestSHA256 = domain.SHA256(raw)
-	e.input.Purpose = "acceptance"
-	e.input.AcceptanceManifestSHA256 = e.backend.AcceptanceManifestSHA256
-	check, err := e.backend.Preflight(e.ctx, e.input.PreflightInput)
-	if err != nil || !check.Ready || check.SourceKind != "real" {
-		t.Fatal("valid acceptance preflight failed", check, err)
-	}
-	raw, _ = json.Marshal(e.input)
-	w = request(e.http, "POST", "/api/v2/experiments", string(raw), "Bearer "+testToken, "acceptance", false)
-	if w.Code != 422 || !strings.Contains(w.Body.String(), "executor_unavailable") {
-		t.Fatal("real execution silently simulated", w.Code, w.Body.String())
-	}
-	e.counts(t, 0, 0, 0, 0)
 }

@@ -1,0 +1,39 @@
+{
+  "allowed_changes": [
+    "validation.py"
+  ],
+  "case_id": "slug-lowercase",
+  "forbidden_changes": [
+    "test_validation.py",
+    "pytest.ini"
+  ],
+  "kind": "mvp",
+  "max_steps": 20,
+  "original_case": {
+    "difficulty": "medium",
+    "expected_changed_files": [
+      "validation.py"
+    ],
+    "fixture": "benchmarks/fixtures/code_tasks/slug_validation",
+    "fixture_sha256": "54822ccf12dfbe62595b2a0c146f7b5f43e337958a3ec7d004671401da26a790",
+    "forbidden_changed_files": [
+      "test_validation.py",
+      "pytest.ini"
+    ],
+    "goal": "收紧 validation.py 的 slug 校验：只接受小写 ASCII 字母、数字和单连字符，并保持已有有效输入行为。使现有测试全部通过，不要修改测试或配置。",
+    "id": "slug-lowercase",
+    "max_cost_usd": 0.75,
+    "max_steps": 20,
+    "task_type": "bugfix",
+    "test_command": [
+      "python",
+      "-m",
+      "pytest",
+      "-q"
+    ]
+  },
+  "original_fixture_sha256": "54822ccf12dfbe62595b2a0c146f7b5f43e337958a3ec7d004671401da26a790",
+  "schema_version": 1,
+  "verifier_timeout_sec": 60,
+  "workspace": "/workspace/repo"
+}

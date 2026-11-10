@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "real_model": false,
+  "cases": {
+    "calculator-division": {"file": "calculator.py", "replacements": [["return dividend // divisor", "return dividend / divisor"]]},
+    "pagination-one-based": {"file": "pagination.py", "replacements": [["start = page * size", "start = (page - 1) * size"]]},
+    "cache-ttl-boundary": {"file": "cache.py", "replacements": [["return now > created_at", "return now >= created_at"]]},
+    "slug-lowercase": {"file": "validation.py", "replacements": [["all(piece.isalnum() for piece in pieces)", "all(piece and all(c in 'abcdefghijklmnopqrstuvwxyz0123456789' for c in piece) for piece in pieces)"]]},
+    "retry-delay-cap": {"file": "retry.py", "replacements": [["base_seconds: int = 2)", "base_seconds: int = 2, maximum_seconds: int = 60)"], ["if attempt < 0:", "if attempt < 0 or base_seconds < 1 or maximum_seconds < 1:"], ["return base_seconds**attempt", "return min(base_seconds**attempt, maximum_seconds)"]]},
+    "csv-escaping": {"file": "csv_export.py", "replacements": [["return \",\".join(values)", "return ','.join(('\\\"' + value.replace('\\\"', '\\\"\\\"') + '\\\"') if any(c in value for c in ',\\\"\\r\\n') else value for value in values)"]]},
+    "open-jarvis__OpenJarvis-465": {"file": "src/openjarvis/cli/agent_cmd.py", "replacements": [["console.print(f\"[red]Error: {exc}[/red]\")", "console.print(f\"Error: {exc}\", style=\"red\", markup=False)"]]}
+  },
+  "incorrect_patch": "Append a comment to the permitted file, leaving the original defect intact."
+}

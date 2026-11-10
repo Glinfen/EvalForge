@@ -1,0 +1,39 @@
+{
+  "allowed_changes": [
+    "pagination.py"
+  ],
+  "case_id": "pagination-one-based",
+  "forbidden_changes": [
+    "test_pagination.py",
+    "pytest.ini"
+  ],
+  "kind": "mvp",
+  "max_steps": 16,
+  "original_case": {
+    "difficulty": "easy",
+    "expected_changed_files": [
+      "pagination.py"
+    ],
+    "fixture": "benchmarks/fixtures/code_tasks/pagination",
+    "fixture_sha256": "f50faa6e4b265c51cbe6578e5f6d3b09be83865c1c9da3f98ec9767659354044",
+    "forbidden_changed_files": [
+      "test_pagination.py",
+      "pytest.ini"
+    ],
+    "goal": "修复 pagination.py 的一页式分页边界错误，使现有测试全部通过。不要修改测试或配置。",
+    "id": "pagination-one-based",
+    "max_cost_usd": 0.5,
+    "max_steps": 16,
+    "task_type": "bugfix",
+    "test_command": [
+      "python",
+      "-m",
+      "pytest",
+      "-q"
+    ]
+  },
+  "original_fixture_sha256": "f50faa6e4b265c51cbe6578e5f6d3b09be83865c1c9da3f98ec9767659354044",
+  "schema_version": 1,
+  "verifier_timeout_sec": 60,
+  "workspace": "/workspace/repo"
+}

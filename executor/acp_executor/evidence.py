@@ -65,6 +65,35 @@ def event(root: Path, writer: str, kind: str, **details) -> None:
         output.write(json.dumps(value, sort_keys=True) + "\n")
         output.flush()
         os.fsync(output.fileno())
+    # Production-only platform stream. Native agent traces retain their own
+    # source and terminal delivery capability; these are lifecycle observations.
+    run_path = root.parent / "input" / "run.json"
+    if root.name == "shared" and run_path.is_file() and writer in {"supervisor", "agent", "verifier"}:
+        from acp_runner.redact import Redactor
+        run = read_json(run_path)
+        source = "platform:" + writer + ":epoch-1"
+        spool = root / "spool" / (writer + ".jsonl")
+        spool.parent.mkdir(exist_ok=True)
+        seq = 0
+        if spool.exists():
+            if spool.is_symlink() or spool.stat().st_size > 4 * 1024 * 1024:
+                raise ValueError("invalid platform spool")
+            with spool.open("rb") as stream:
+                seq = sum(1 for _ in stream)
+        redactor = Redactor([os.environ.get(run["snapshot"]["config"]["credential_ref"], "")])
+        payload = redactor.value(value)
+        envelope = {"schema": "acp.trace/1", "attempt_id": run["attempt_id"], "source_id": source,
+            "source_seq": seq, "source_event_id": None, "kind": kind, "occurred_at": value["at"],
+            "observed_at": value["at"], "payload": payload, "artifact_ref": None,
+            "payload_sha256": digest(payload), "completeness": "complete"}
+        encoded = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        if len(encoded) > 12 * 1024:
+            envelope.update(payload={"omitted": "inline_limit"}, completeness="gapped")
+            encoded = json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode()
+        with spool.open("ab") as stream:
+            stream.write(encoded + b"\n")
+            stream.flush()
+            os.fsync(stream.fileno())
 
 
 async def barrier(root: Path, point: str, selected: str | None) -> None:

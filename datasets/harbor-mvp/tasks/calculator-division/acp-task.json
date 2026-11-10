@@ -1,0 +1,37 @@
+{
+  "allowed_changes": [
+    "calculator.py"
+  ],
+  "case_id": "calculator-division",
+  "forbidden_changes": [
+    "test_calculator.py"
+  ],
+  "kind": "mvp",
+  "max_steps": 16,
+  "original_case": {
+    "difficulty": "easy",
+    "expected_changed_files": [
+      "calculator.py"
+    ],
+    "fixture": "benchmarks/fixtures/calculator_bug",
+    "fixture_sha256": "3e7e829f933318b7d06d65fc85f2a612d7c25dcf7924b05ff15b270f18645364",
+    "forbidden_changed_files": [
+      "test_calculator.py"
+    ],
+    "goal": "修复 calculator.py 中的除法实现，使现有测试全部通过。不要修改测试文件。",
+    "id": "calculator-division",
+    "max_cost_usd": 0.5,
+    "max_steps": 16,
+    "task_type": "bugfix",
+    "test_command": [
+      "python",
+      "-m",
+      "pytest",
+      "-q"
+    ]
+  },
+  "original_fixture_sha256": "3e7e829f933318b7d06d65fc85f2a612d7c25dcf7924b05ff15b270f18645364",
+  "schema_version": 1,
+  "verifier_timeout_sec": 60,
+  "workspace": "/workspace/repo"
+}

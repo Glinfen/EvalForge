@@ -252,7 +252,7 @@ experiment、固定样本成员、task 快照、attempt、initial grade 占位�
 
 新增 job kind 为 `execute_attempt_v2`，参数只含 attempt_id；旧 `execute_attempt_v1` 保留。两者共用原 worker 队列并发额度。领取校验协议、deployment、job/attempt 及执行会话身份；queue retry 沿用原 attempt。fake 计算不创建进程、容器或文件，领取、结果、停止证明和 River Complete 回调使用一个短事务，回滚后可确定性重算。取消与完成使用同一 attempt 行锁，已确认终态不可覆盖。
 
-本阶段只执行 source_kind=fake。fake 的执行成功不代表题目通过：不生成 scores、轨迹或产物，score_status 保持 missing、trace_completeness 保持 unavailable；初评分状态仅模拟阶段完成。v2 verdict 固定为 not_run，API 不用它冒充质量结果。真实 prepared 仍受 TASK-04 的固定清单和服务端开关约束；即使授权预检通过，当前创建也返回 422 executor_unavailable，须待 TASK-07 的真实 agent 登记。不会静默降级 fake。设置页显示日常/验收部署标识，experiment API 固定保存 purpose 和清单引用，后续前端可直接展示。
+TASK-05 验收范围只执行 source_kind=fake。fake 的执行成功不代表题目通过：不生成 scores、轨迹或产物，score_status 保持 missing、trace_completeness 保持 unavailable；初评分状态仅模拟阶段完成。v2 verdict 固定为 not_run，API 不用它冒充质量结果。真实 prepared 仍受 TASK-04 的固定清单和服务端开关约束；未登记的 adapter 返回 422 executor_unavailable，不会静默降级 fake。TASK-07 的接入进度见后文。设置页显示日常/验收部署标识，experiment API 固定保存 purpose 和清单引用，后续前端可直接展示。
 
 服务器无模型复验入口为 `python3 scripts/verify_experiments.py`，只接受独立 `vnext-task05-*` 目录，使用隔离 PostgreSQL、现有验证镜像和离线 Go 缓存；不会调用模型或启动真实 agent。实际验收结果见 `docs/vnext/DELIVERY_LOG.md`。
 
@@ -260,7 +260,7 @@ experiment、固定样本成员、task 快照、attempt、initial grade 占位�
 
 ## vNext TASK-06：Harbor 可靠执行
 
-当前 schema 为 **8**，部署前运行 `migrate`。`00008_execution_control.sql` 增加不可逆的 stop seal，保留原 session、deadline、资源身份与历史约束。生产 worker 根据协议使用 v1 DockerRunner 或 v2 HarborRunner；TASK-05 的纯计算 fake 仍供不配置外部执行器的契约测试使用。
+该阶段升级到 schema **8**；当前版本的 schema 10 见 TASK-08。`00008_execution_control.sql` 增加不可逆的 stop seal，保留原 session、deadline、资源身份与历史约束。生产 worker 根据协议使用 v1 DockerRunner 或 v2 HarborRunner；TASK-05 的纯计算 fake 仍供不配置外部执行器的契约测试使用。
 
 Go 管理业务事务、admission 和结果提交；worker 镜像中的 Python 标准库桥接复用 TASK-01 的资源核查、创建意图和清理代码。Harbor 及 agent 依赖只安装在固定 executor 镜像。两种 runner 使用独立 mount allowlist；v2 要求 worker、supervisor、宿主机使用同一绝对数据路径，worker 以 UID/GID 10001 运行并仅增加 Docker socket 所需附加组。
 
@@ -281,8 +281,57 @@ supervisor 写 `shared/result.json` 原始报告，`resources_stopped=false` 表
 
 已固定 Prometheus Go client `v1.25.0`，共享 registry 记录队列等待、active owner、cleanup_required、orphan、接管数和停止耗时，不以各类 ID 作为指标标签。结构化日志关联 experiment/sample/attempt/grade/job/resource ID；HTTP 导出绑定留待 TASK-13。
 
-受控任务目录为 `<data_root>/tasks/<source_sha256>/<task_path>`；`baseline_sha256` 是该 task 树按相对路径排序的 `{path,size,sha256}` manifest 的规范化 SHA-256。输入不接受任意宿主路径，禁止 symlink/特殊文件和超额内容。当前仅允许固定 Harbor `0.25.0`、`fixture-1`、`acp-fixture-1` 的无模型 adapter；真实 agent 与正式任务目录由 TASK-07 登记。
+受控任务目录为 `<data_root>/tasks/<source_sha256>/<task_path>`；`baseline_sha256` 是该 task 树按相对路径排序的 `{path,size,sha256}` manifest 的规范化 SHA-256。输入不接受任意宿主路径，禁止 symlink/特殊文件和超额内容。TASK-06 已验收固定 Harbor `0.25.0`、`fixture-1`、`acp-fixture-1` 的无模型 adapter；真实 agent 与正式任务目录的新增入口见 TASK-07。
 
 服务器复验入口为 `scripts/verify_execution.py`，仅接受独立 `vnext-task06-*` 目录，依赖固定 executor/verification 镜像与已准备的 Go 缓存。验收和修复过程、源码指纹、跳过范围及清理证据记录在 [交付记录](docs/vnext/DELIVERY_LOG.md)。
 
 2026-11-08 已完成无模型验收：相关 Go race 回归 **186 passed**；Harbor 生产路径先通过 12 个叶级场景，随后新增隔离/旧资源占用检查并复验受影响场景，累计 **14 个不同场景全部通过**；Python **106 passed**。最终 worker 镜像在 UID 10001、只读根文件系统及受限挂载下恢复占用后就绪，正常退出码为 0。原有 23 个 opt-in Docker 故障用例未重跑。六轮验收、25 个执行部署最终无残留资源；早期失败日志与独立处置记录保留。Compose 的 worker 退出宽限同步为 150 秒，容纳 River 停止、90 秒清理及就绪探针退出；本轮仅迁移独立测试数据库，没有调用真实模型。
+
+## vNext TASK-07：正式 adapter 与固定题集
+
+Codex 直接使用 Harbor 0.25.0 的原生 adapter，固定 CLI 0.157.1 和 `acp-codex-1`；PatchLoop 使用 0.1.0 的固定源码及显式策略绑定补丁，最终源码清单 `9b0db124ab79…`、adapter 为 `acp-patchloop-9b0db124ab79-1`。它通过公开 CLI 执行一次并保存 JSONL、会话与退出原因。超出预定策略的请求返回 `approval_required`，平台不自动批准或恢复会话。Codex 原 adapter 使用容器内自主执行模式，不提供逐工具审批能力。
+
+PatchLoop 原固定版本在 CLI 加载规则后改变了 gateway 的有效策略版本，导致 allow/deny 都失配。`executor/patches/patchloop-policy-binding.patch` 仅修复配置规则的版本绑定；持久化规则和授权不续期。原始来源、补丁及修补后清单分别由 `executor/patchloop.lock.json` 固定，构建时校验全部 214 个文件。修补结果独立放在 `build/patchloop-vnext/<source-prefix>/source`，不替换 v1 的来源或关联项目工作区；这是显式兼容修补，并非未经修改的上游发行版。
+
+provider 连接定义由非敏感 JSON 构建进 executor 镜像，格式见 `executor/agent-bindings.example.json`；默认空目录会拒绝真实配置。必须登记精确 model、effort、凭据引用及 PatchLoop TOML，启动时复核实际版本和有效配置。凭据值只从 worker 的允许列表传到选中的 supervisor/agent，不写输入快照或资源证据；verifier 没有 provider 凭据，使用独立 internal network。真实 agent 是否联网由冻结 profile 控制。
+
+`datasets/harbor-mvp` 保留原六题 fixture、文件限制和测试；`datasets/real-subset` 单独登记一个固定 OpenJarvis 开发题，保留上游 verifier 及全部 18 项测试。后者是曾经检查过的开发样本，不能用于无偏效果比较。两套题集均预构建镜像，工作区逐文件 manifest 用于独立 verifier 恢复检查；缺文件、测试收集失败及环境错误不记为有效未通过。
+
+在已准备固定 PatchLoop 来源与 runner 镜像的 Linux 服务器执行：
+
+```sh
+# 生产构建默认使用空 binding；显式提供的文件只能含经审阅的非敏感连接元数据。
+python3 scripts/build_agent_tasks.py --tag <新构建版本> --runner-image <固定镜像ID> --bindings <连接定义.json>
+python3 scripts/prepare_harbor_tasks.py install --prepared build/<新构建版本>/prepared/mvp --data-root <绝对数据目录>
+python3 scripts/prepare_harbor_tasks.py install --prepared build/<新构建版本>/prepared/real --data-root <绝对数据目录>
+```
+
+构建入口校验 `executor/codex.lock.json` 的包完整性与运行文件指纹，输出 `images.json`、独立 task 目录及 `dataset.json`。每次物化使用新目录；安装按内容指纹幂等，冲突拒绝覆盖。`prepare_harbor_tasks.py catalog` 可将通过的无模型准备证据、题集与审阅后的 profiles 转成 `seed --catalog-v2` 输入；只登记为 **prepared**，连通性仍为 unknown、无人值守仍未验证。普通部署继续拒绝 prepared，真实模型验收需既有 acceptance 清单、开关及全部预检。
+
+无模型服务器入口为 `scripts/verify_agents.py`，仅接受独立 `/data/agent-control-plane/vnext-task07-*` 目录。使用 `testdata/vnext/task07/bindings.json` 构建专用验收镜像后，传入 `--images`、新的 `--evidence` 目录和只读 `--module-cache`；回环 fixture 不接触真实 provider。该阶段 schema 为 **8**；轨迹与 score 分别由 TASK-08/09 完成，真实模型无人值守联测留待 TASK-14。
+
+## vNext TASK-08：轨迹与发布证据
+
+当前 schema 为 **10**，部署前运行 `migrate`，并用当前源码重新构建 API、worker 和 executor。生命周期事件写入独立平台 spool；Codex/PatchLoop 的原生证据目前在 trial 结束后采集，明确标记 `native_delivery=terminal`。原生时间缺失时保留 null，不以采集时间代替模型时间。
+
+worker 统一调用 `store.AppendTraceBatch`：每批不超过 50 条或 256 KiB，单条内联不超过 16 KiB；大内容引用脱敏原生产物。同一 attempt 的事件、连续 ingest_seq 和来源 offset 在短事务内提交，同 key 同 hash 重传不增加新事件数，冲突拒绝。半行等待补齐，缺口、断尾、文件替换和新 epoch 单独记录；数据库失败保留 spool。
+
+schema 10 同事务保存入库前的规范化事件字节，防止 JSONB 改写科学计数法后与原 hash 不符；原去重 hash 和历史事件不改写。旧事件仍能通过 hash 校验时继续可读，无法从 JSONB 还原时明确返回 `409 evidence_unavailable`；保留原 spool 后，通过既有 `Importer.Source` / `ImportManifest` 重导入可补回缺失字节，并继续处理新事件。事件或节点的永久数据错误不会阻塞业务终态；批次遇到 SQL 数据约束错误时按原文件边界提交有效前缀，数据库故障仍返回重试。
+
+停止资源后，平台核对固定 source 的序号、长度、hash 与缺口，再封存轨迹版本。原生文件清单、converter、ATIF hash 与节点定位均固定；ATIF 校验通过不等于采集完整。缺少终态采集声明时保留不完整 revision，审批事件不凭空生成模型步骤。重新转换使用 `acp_executor.collect.reconvert` 写新的 collection 文件，由内部 `Importer.ImportManifest` 导入；不会覆盖原始声明、旧 revision 或 target。
+
+采集状态绑定当前 revision，并在同一 stream 行锁下推进；旧版本重放不能降级新版本的状态，当前版本重试可以恢复自身状态。升级迁移只补充当前版本引用和规范化载荷存储，不重写旧 revision、节点或评分引用。
+
+所有 v2 产物先校验并复制到 owner 的 `published/<artifact_id>`，再登记数据库；重试按相同 hash 复用。配额为每次 raw trace 64 MiB、单文件 256 MiB、总发布量 1 GiB。API 下载先验证大小和 hash，再使用同一文件描述符有界输出；不会一次读入整个大文件。有引用的证据不自动清理。
+
+| v2 鉴权接口 | 作用 |
+| --- | --- |
+| `GET /api/v2/attempts/{id}` | 分开显示执行与采集状态，返回已提交的 ID/role/hash 产物清单。 |
+| `GET /api/v2/attempts/{id}/events?after=0&limit=100` | ingest_seq 游标、next_cursor、has_more、来源状态及缺失区间；最多 500 条，事件正文约 1 MiB 上限。 |
+| `GET /api/v2/attempts/{id}/trace-revisions` | 固定版本、converter、完整性和 ATIF/partial manifest 的产物引用。 |
+| `GET /api/v2/trace-revisions/{id}/nodes` | 按 `kind`、`step`、`errors` 筛选，cursor 绑定 revision 和筛选条件，最多 500 条。 |
+| `GET /api/v2/artifacts/{id}` | 只读取 published 副本；缺失或校验失败返回明确错误。 |
+
+v1 的四文件下载白名单保持原语义。共享指标记录已提交的新事件、重复与冲突、spool 字节、事务/查询耗时及发布失败。采集测试不调用模型，不生成正式 score；评分仍由 TASK-09 实现。
+
+无模型服务器验收入口为 `scripts/verify_trace.py`，只接受独立 `/data/agent-control-plane/vnext-task08-*` 目录。传入固定 `--image`、新 `--evidence` 和只读 `--module-cache`；支持按 Python 文件、Go 用例、Docker 场景选择受改动影响的检查。实际轮次与证据见忽略的 `docs/vnext/DELIVERY_LOG.md`。

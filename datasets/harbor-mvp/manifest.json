@@ -1,0 +1,45 @@
+{
+  "original_manifest_sha256": "e09c46f396f6e6fb1f36af836d6de3df799aea6ef720b849bfeca813f731c873",
+  "revision": "2026-11-08",
+  "schema_version": 1,
+  "source_kind": "real",
+  "suite_id": "patchloop-harbor-mvp",
+  "tasks": [
+    {
+      "id": "calculator-division",
+      "original_fixture_sha256": "3e7e829f933318b7d06d65fc85f2a612d7c25dcf7924b05ff15b270f18645364",
+      "path": "tasks/calculator-division",
+      "template_sha256": "7a92b1ed72d96c81192277e8961e79789028405258273161f691c97450f64cd8"
+    },
+    {
+      "id": "pagination-one-based",
+      "original_fixture_sha256": "f50faa6e4b265c51cbe6578e5f6d3b09be83865c1c9da3f98ec9767659354044",
+      "path": "tasks/pagination-one-based",
+      "template_sha256": "46e016abf3cca89b00ba9e1e5b87918d27db96ae273c19bcf0cca811bb5eafed"
+    },
+    {
+      "id": "cache-ttl-boundary",
+      "original_fixture_sha256": "45731edc88b7b88ee71b00a18cf4e990fc1489cd66d7112f6ffac170ac3a4ca2",
+      "path": "tasks/cache-ttl-boundary",
+      "template_sha256": "3455c336d27b31b6d0020b75bc1854fc5174591eb3f8dcc03077e9d94258af65"
+    },
+    {
+      "id": "slug-lowercase",
+      "original_fixture_sha256": "54822ccf12dfbe62595b2a0c146f7b5f43e337958a3ec7d004671401da26a790",
+      "path": "tasks/slug-lowercase",
+      "template_sha256": "056d5ce08b73014ae8ad5d939978be811f387a63fa1f343ab1c9915114c5b7ad"
+    },
+    {
+      "id": "retry-delay-cap",
+      "original_fixture_sha256": "4c5b063b88600e2d3d7e93bf05cde2c93c65502a20fe37dd7764b8913078aff7",
+      "path": "tasks/retry-delay-cap",
+      "template_sha256": "878e1ad7806f0c5c4790d4d89621d33379b2e078f719f9e758232713786bbdb7"
+    },
+    {
+      "id": "csv-escaping",
+      "original_fixture_sha256": "ea572fb7992c60ffed812d353783bf2a2118b9c2ff0c4eaa11c169515a5edb21",
+      "path": "tasks/csv-escaping",
+      "template_sha256": "6ff9da72758b92496bd5174d513e81987ec66151d7d6717fbef756b688739334"
+    }
+  ]
+}

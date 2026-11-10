@@ -24,13 +24,15 @@ class OwnershipError(RuntimeError):
 
 
 class Docker:
-    def __init__(self, host: str | None = None, *, deadline: float | None = None):
+    def __init__(self, host: str | None = None, *, deadline: float | None = None, credentials=None):
         self.host = host
         self.deadline = deadline
+        self.credentials = credentials or {}
 
     def run(self, *args: str) -> str:
         env = {k: v for k, v in os.environ.items()
                if k in {"PATH", "HOME", "SYSTEMROOT", "TEMP", "TMP"}}
+        env.update(self.credentials)
         command = ["docker"]
         if self.host:
             command += ["--host", self.host]
@@ -48,7 +50,12 @@ class Docker:
 
     def inspect(self, kind: str, name: str) -> dict | None:
         try:
-            return json.loads(self.run(kind, "inspect", name))[0]
+            result = json.loads(self.run(kind, "inspect", name))[0]
+            if kind == "container":
+                # Inspect evidence is persisted. No environment values belong
+                # in that evidence, even for the trusted supervisor.
+                result["Config"]["Env"] = [v.split("=", 1)[0] + "=[redacted]" for v in result["Config"].get("Env", [])]
+            return result
         except DockerError as exc:
             message = str(exc).lower()
             if any(s in message for s in ("no such object", "no such container",
@@ -107,8 +114,8 @@ def check_resource(owner: Owner, plan: dict, kind: str, resource: dict) -> None:
             networks = resource["NetworkSettings"]["Networks"]
             if set(networks) != {plan["names"]["network"]}:
                 raise OwnershipError("unexpected child network")
-    if kind == "network" and not resource.get("Internal"):
-        raise OwnershipError("fixture network must be internal")
+    if kind == "network" and resource.get("Internal") != plan.get("network_internal", True):
+        raise OwnershipError("network policy differs from frozen role")
 
 
 def inventory(docker: Docker, owner: Owner, plans: list[dict], *, scan_owner: bool = True) -> list[dict]:

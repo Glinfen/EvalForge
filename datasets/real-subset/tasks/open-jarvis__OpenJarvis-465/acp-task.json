@@ -1,0 +1,17 @@
+{
+  "allowed_changes": [
+    "src/openjarvis/cli/agent_cmd.py"
+  ],
+  "base_commit": "5270149ea59f5c9eb4be23e4ab3e037a7cab8b31",
+  "case_id": "open-jarvis__OpenJarvis-465",
+  "forbidden_changes": [
+    "tests/**",
+    "pyproject.toml",
+    "uv.lock"
+  ],
+  "kind": "swe-rebench",
+  "max_steps": 40,
+  "schema_version": 1,
+  "verifier_timeout_sec": 120,
+  "workspace": "/workspace/repo"
+}

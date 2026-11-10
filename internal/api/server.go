@@ -2,6 +2,7 @@ package api
 
 import (
 	"agentcontrolplane/internal/artifacts"
+	"agentcontrolplane/internal/domain"
 	"context"
 	"errors"
 	"io"
@@ -37,6 +38,10 @@ type Backend interface {
 	Batch(context.Context, string) (service.BatchView, error)
 	CompareBatches(context.Context, string, string) (service.BatchComparison, error)
 	Artifact(context.Context, string, string) (artifacts.File, error)
+	ArtifactV2(context.Context, string) (artifacts.Download, error)
+	TraceEvents(context.Context, string, int64, int) (domain.TracePage, error)
+	TraceRevisions(context.Context, string) ([]domain.TraceRevision, error)
+	TraceNodes(context.Context, string, service.NodeQuery) (domain.TraceNodePage, error)
 }
 type Server struct {
 	Handler http.Handler
@@ -64,6 +69,7 @@ func NewServer(token string, backend Backend, ready func(context.Context) error)
 	registerBatches(app, backend)
 	registerComparison(app, backend)
 	registerArtifacts(app, backend)
+	registerTraces(app, backend)
 	return &Server{Handler: router, API: app}, nil
 }
 

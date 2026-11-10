@@ -5,6 +5,8 @@ import argparse
 import hashlib
 import json
 import shutil
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -93,9 +95,73 @@ def prepare(source: Path, output: Path) -> dict:
             shutil.rmtree(stage)  # only this invocation's temporary directory
 
 
+def prepare_vnext(source: Path, output: Path) -> dict:
+    """Apply only the reviewed policy patch to the immutable original package."""
+    from verify_patchloop_source import verify
+    source, output = source.resolve(strict=True), output.resolve()
+    if output.parent == source.parent or source in output.parents or output in source.parents:
+        raise ValueError("vNext source/lock must be separate from the original package")
+    output.relative_to(ROOT / "build")
+    pin = json.loads((ROOT / "executor/patchloop.lock.json").read_text("utf-8"))
+    verify(source)
+    baseline = json.loads((source.parent / "runner-source.lock.json").read_text("utf-8"))
+    patch = ROOT / pin["patch"]
+    patch.resolve().relative_to(ROOT / "executor/patches")
+    if baseline["source_sha256"] != pin["base_source_sha256"] or sha(patch.read_bytes()) != pin["patch_sha256"]:
+        raise ValueError("unreviewed PatchLoop baseline or compatibility patch")
+    if output.exists():
+        verify(output)
+        existing = json.loads((output.parent / "runner-source.lock.json").read_text("utf-8"))
+        if existing["source_sha256"] != pin["source_sha256"]:
+            raise ValueError("use a fresh directory for a different vNext source")
+        output.chmod(0o755)
+        return existing
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix="patched-", dir=output.parent)).resolve()
+    stage.relative_to(output.parent)
+    try:
+        for entry in baseline["files"]:
+            dest = stage / entry["path"]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((source / entry["path"]).read_bytes())
+        env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(stage.parent)}
+        subprocess.run(["git", "apply", "--check", str(patch)], cwd=stage, env=env, check=True)
+        subprocess.run(["git", "apply", str(patch)], cwd=stage, env=env, check=True)
+        files = []
+        for entry in baseline["files"]:
+            raw = (stage / entry["path"]).read_bytes()
+            files.append({"path": entry["path"], "size": len(raw), "sha256": sha(raw)})
+        source_sha = sha(json.dumps(files, sort_keys=True, separators=(",", ":")).encode())
+        if source_sha != pin["source_sha256"]:
+            raise ValueError("patched source fingerprint differs from reviewed output")
+        result = {**baseline, "files": files, "source_sha256": source_sha}
+        lock_path = output.parent / "runner-source.lock.json"
+        if lock_path.exists() and json.loads(lock_path.read_text("utf-8")) != result:
+            raise ValueError("existing vNext lock differs")
+        lock_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        stage.chmod(0o755)  # Reviewed source must be readable by test/container UID.
+        stage.rename(output)
+        verify(output)
+        return result
+    finally:
+        if stage.exists():
+            stage.relative_to(output.parent)
+            shutil.rmtree(stage)
+
+
+def vnext_source_path() -> Path:
+    pin = json.loads((ROOT / "executor/patchloop.lock.json").read_text("utf-8"))
+    return ROOT / "build/patchloop-vnext" / pin["source_sha256"][:12] / "source"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--output", type=Path, default=ROOT / "build/patchloop-source")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--vnext-policy-fix", action="store_true", help="input is the original prepared source; apply the reviewed fixed patch")
     args = parser.parse_args()
-    print(json.dumps(prepare(args.source, args.output), indent=2))
+    if args.vnext_policy_fix:
+        result = prepare_vnext(args.source, args.output or vnext_source_path())
+        print(json.dumps({"source_sha256": result["source_sha256"], "files": len(result["files"])}))
+    else:
+        print(json.dumps(prepare(args.source, args.output or ROOT / "build/patchloop-source"), indent=2))

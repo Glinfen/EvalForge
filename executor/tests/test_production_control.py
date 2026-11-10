@@ -75,7 +75,7 @@ def test_production_refuses_unregistered_child_mount(tmp_path):
           "mounts":[{"type":"bind","source":str(tmp_path),"target":"/logs/agent"}]}
     atomic_json(tmp_path/"shared/intents/agent.json",plan)
     atomic_json(tmp_path/"control/supervisor.json",{"owner":owner.as_dict(),"role":"supervisor","project":owner.project("supervisor"),"create":"not_requested","start":"not_requested"})
-    request={"run":{"snapshot":{"case":{"environment_image":plan["image"]}}}}
+    request={"run":{"snapshot":{"source_kind":"fake","case":{"environment_image":plan["image"]}}}}
     from acp_executor.resources import OwnershipError
     with pytest.raises(OwnershipError,match="bind"):
         validated_plans(request,tmp_path,owner)

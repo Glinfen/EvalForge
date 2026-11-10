@@ -1,8 +1,9 @@
-"""Short, credential-free Docker operations called under the Go attempt lock.
+"""Short Docker operations called under the Go attempt lock.
 
 Business state and admission belong to Go/PostgreSQL. This module reuses the
 verified resource inventory and stop algorithm; it never schedules a trial.
 Only the trusted worker may call it. The supervisor cannot mount control/.
+Only creation receives the selected credential, transiently over stdin.
 """
 import argparse
 from datetime import datetime, timezone
@@ -127,8 +128,13 @@ def validate_plan(request, root, owner, plan):
         raise OwnershipError("unexpected child identity")
     if plan["image"] != request["run"]["snapshot"]["case"]["environment_image"]:
         raise OwnershipError("unexpected child image")
-    if (plan["nano_cpus"], plan["memory_bytes"], plan["pids_limit"]) != (500_000_000, 268_435_456, 64):
+    real = request["run"]["snapshot"]["source_kind"] == "real"
+    limits = (1_000_000_000, 2_147_483_648, 256) if real else (500_000_000, 268_435_456, 64)
+    if (plan["nano_cpus"], plan["memory_bytes"], plan["pids_limit"]) != limits:
         raise OwnershipError("unexpected child limits")
+    internal = not (real and role == "agent" and request["run"]["snapshot"]["config"]["network"])
+    if plan.get("network_internal", True) != internal:
+        raise OwnershipError("unexpected child network policy")
     for mount in plan["mounts"]:
         if mount["type"] == "volume":
             if (mount["source"], mount["target"]) != (project + "-scratch", "/scratch"):
@@ -214,7 +220,15 @@ def observe(request, root, owner, docker):
 
 
 def operate(request, docker=None):
-    docker = docker or Docker()
+    credentials = request.get("credentials", {})
+    if request["action"] == "create" and request["run"]["snapshot"]["source_kind"] == "real":
+        name = request["run"]["snapshot"]["config"]["credential_ref"]
+        if (set(credentials) != {name} or not isinstance(credentials[name], str)
+                or not 0 < len(credentials[name]) <= 8192 or "\x00" in credentials[name]):
+            raise ValueError("exact registered credential is required")
+    elif credentials:
+        raise ValueError("credentials are only accepted at real supervisor creation")
+    docker = docker or Docker(credentials=credentials)
     if request["action"] == "inventory":
         owners = set()
         for kind in ("container", "network", "volume"):
@@ -263,6 +277,8 @@ def operate(request, docker=None):
                         "--entrypoint", "python"]
                 for key, value in owner.labels("supervisor").items():
                     args += ["--label", f"{key}={value}"]
+                for name in credentials:
+                    args += ["--env", name]  # Value comes from the short helper's private environment.
                 for mount in plan["mounts"]:
                     args += ["--mount", f"type=bind,src={mount['source']},dst={mount['target']}" + (",readonly" if mount.get("read_only") else "")]
                 docker.run(*args, plan["image"], "-m", "acp_executor.main", "--root", str(root))

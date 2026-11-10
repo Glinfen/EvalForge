@@ -1,0 +1,26 @@
+{
+  "base_commit": "5270149ea59f5c9eb4be23e4ab3e037a7cab8b31",
+  "base_image": "swerebenchv2/open-jarvis__openjarvis-465@sha256:3e8fd01c862645859e7223feccb1d3847f6a3f1a0679f1b685822a36a4783b2d",
+  "instruction_sha256": "a67483f79ae0ea8ef26c337de264801830ed86671977e0257546f443003d8daf",
+  "repository": "https://github.com/open-jarvis/OpenJarvis",
+  "revision": "2026-11-08",
+  "schema_version": 1,
+  "selection": "One previously inspected development case, not an unbiased effectiveness sample",
+  "services": 1,
+  "source_kind": "real",
+  "steps": 1,
+  "suite_id": "swe-rebench-openjarvis-development",
+  "tasks": [
+    {
+      "id": "open-jarvis__OpenJarvis-465",
+      "path": "tasks/open-jarvis__OpenJarvis-465",
+      "template_sha256": "fea2e39a4ba3e344cb204172c44760487f0e9d6162f0054865b5c35344370dec"
+    }
+  ],
+  "upstream_conversion": "Existing SWE-rebench Harbor conversion; verifier inputs retained byte-for-byte",
+  "upstream_verifier_sha256s": {
+    "config.json": "631fb16990a66b6755a579023cc6acbcf267d150dd11a9aef1c58a02ad1eb704",
+    "swan_log_parsers.py": "3bd13777a0e303178e76fc3a135e7ccd303b6496e59a973c4503fefd6a0dd114",
+    "test.sh": "70bb1de287b03371fbb2e0e5480e328629cd406e9e40e0d7e6736d6c32b6c1a3"
+  }
+}

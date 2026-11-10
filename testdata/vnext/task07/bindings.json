@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "providers": {
+    "fixture": {
+      "base_url": "http://127.0.0.1:17891",
+      "credential_env": "ACP_FIXTURE_API_KEY",
+      "models": {
+        "fixture-model": {
+          "reasoning_efforts": [
+            "high"
+          ]
+        }
+      },
+      "patchloop_toml": "# Synthetic loopback transport fixture. Prices are test constants, not real prices.\nschema_version = 1\ndefault_profile = \"fixture\"\n[profiles.fixture]\nprotocol = \"chat_completions\"\nbase_url = \"http://127.0.0.1:17891\"\ncredential_env = \"ACP_FIXTURE_API_KEY\"\ndefault_model = \"fixture-model\"\n[profiles.fixture.transport]\nstreaming = false\nmax_retries = 0\ntotal_timeout_seconds = 20\n[profiles.fixture.models.fixture-model.capabilities]\ntools = true\ncontext_window_tokens = 200000\nmax_output_tokens = 8192\nusage_supported = true\nreasoning_transport = \"chat_internal\"\n[profiles.fixture.models.fixture-model.generation]\nmax_output_tokens = 4096\nreasoning_enabled = true\nreasoning_effort = \"high\"\n[profiles.fixture.models.fixture-model.pricing]\nversion = \"synthetic-transport-only\"\ninput_per_million = 0\noutput_per_million = 0\n"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+# Synthetic loopback transport fixture. Prices are test constants, not real prices.
+schema_version = 1
+default_profile = "fixture"
+[profiles.fixture]
+protocol = "chat_completions"
+base_url = "http://127.0.0.1:17891"
+credential_env = "ACP_FIXTURE_API_KEY"
+default_model = "fixture-model"
+[profiles.fixture.transport]
+streaming = false
+max_retries = 0
+total_timeout_seconds = 20
+[profiles.fixture.models.fixture-model.capabilities]
+tools = true
+context_window_tokens = 200000
+max_output_tokens = 8192
+usage_supported = true
+reasoning_transport = "chat_internal"
+[profiles.fixture.models.fixture-model.generation]
+max_output_tokens = 4096
+reasoning_enabled = true
+reasoning_effort = "high"
+[profiles.fixture.models.fixture-model.pricing]
+version = "synthetic-transport-only"
+input_per_million = 0
+output_per_million = 0

@@ -39,10 +39,8 @@ async def trial_once(root):
     from harbor.trial.trial import Trial
 
     run, launch = inputs(root)
-    # Real adapter loading is TASK-07. Never substitute the fixture for a real
-    # agent or accept an arbitrary import_path from task input.
-    if (run.snapshot.source_kind != "fake" or run.snapshot.config.agent_kind != "fake"
-            or run.required_versions.agent != "fixture-1" or run.required_versions.adapter != "acp-fixture-1"):
+    if (run.snapshot.source_kind == "fake" and (run.snapshot.config.agent_kind != "fake"
+            or run.required_versions.agent != "fixture-1" or run.required_versions.adapter != "acp-fixture-1")):
         raise ValueError("agent adapter is not registered")
     shared = root / "shared"
     owner = read_json(root / "input" / "owner.json")
@@ -53,9 +51,15 @@ async def trial_once(root):
     if (root / "input" / "test-barrier.json").exists():
         spec["barrier"] = read_json(root / "input" / "test-barrier.json")["point"]
     config = config_for(spec, root / "input" / "task", shared)
+    if run.snapshot.source_kind == "real":
+        from acp_executor.catalog import configure_real
+        config = configure_real(config, run, root / "input" / "task")
     config.agent.override_timeout_sec = run.snapshot.config.budget.agent_ms / 1000
     config.verifier.override_timeout_sec = run.snapshot.config.budget.verifier_ms / 1000
     trial = await Trial.create(config)
+    if run.snapshot.source_kind == "real":
+        from acp_executor.catalog import attach_workspace_capture
+        attach_workspace_capture(trial, read_json(root / "input" / "task" / "acp-task.json"))
     result = await trial.run()
     native = result.model_dump(mode="json")
     atomic_json(shared / "trial-result.json", {"trial": native, "sha256": digest(native)})
@@ -63,7 +67,8 @@ async def trial_once(root):
     from harbor.models.trial.error_policy import FailureCause
     verifier_failed = failure is not None and failure.policy.cause == FailureCause.VERIFIER_FAILED
     agent_timed_out = failure is not None and failure.exception_type == "AgentTimeoutError"
-    error = None if failure is None or verifier_failed else {"category": "timeout" if agent_timed_out else "agent_error", "stage": "agent",
+    approval = failure is not None and failure.exception_type == "ApprovalRequired"
+    error = None if failure is None or verifier_failed else {"category": "timeout" if agent_timed_out else "approval_required" if approval else "agent_error", "stage": "agent",
         "native_type": failure.exception_type, "message": "Harbor trial reported an error"}
     execution = result.agent_execution
     duration = max(0, int((execution.finished_at - execution.started_at).total_seconds() * 1000)) if execution and execution.started_at and execution.finished_at else 0
@@ -78,11 +83,21 @@ async def trial_once(root):
         "initial_evaluation": {"grade_run_id": run.initial_grade_id, "state": "succeeded" if verifier_error is None else "failed", "error": verifier_error, "scores": []},
         "collection": {"state": "complete", "trace_completeness": "unavailable", "resources_stopped": False,
                        "total_bytes": 0, "error": None, "sources": []}, "artifact_manifest": []}
+    from acp_executor.collect import collect
+    event(shared, "supervisor", "trial_collected")
+    try:
+        collection = collect(root, run)
+        payload["artifact_manifest"] = [a["artifact"] for a in collection["artifacts"]]
+        payload["collection"].update(state="complete" if collection["coverage"] == "complete" else "partial",
+            trace_completeness=collection["coverage"], total_bytes=sum(a["size"] for a in payload["artifact_manifest"]),
+            sources=[{k: s[k] for k in ("source_id", "final_seq", "byte_length", "sha256")} for s in collection["sources"]])
+    except (OSError, ValueError):
+        payload["collection"].update(state="error", trace_completeness="gapped",
+            error={"category": "collection_error", "stage": "collecting", "native_type": "CollectionError", "message": "native evidence collection failed"})
     # The supervisor cannot prove its own exit. Go adds the independently
     # observed stopped proof in control/result.json; these bytes stay immutable.
     payload["result_sha256"] = result_hash(canonical_json(payload))
     atomic_json(shared / "result.json", payload)
-    event(shared, "supervisor", "result_published")
     await barrier(shared, "supervisor.published", spec.get("barrier"))
 
 

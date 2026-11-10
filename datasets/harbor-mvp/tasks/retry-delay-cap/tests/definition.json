@@ -1,0 +1,39 @@
+{
+  "allowed_changes": [
+    "retry.py"
+  ],
+  "case_id": "retry-delay-cap",
+  "forbidden_changes": [
+    "test_retry.py",
+    "pytest.ini"
+  ],
+  "kind": "mvp",
+  "max_steps": 22,
+  "original_case": {
+    "difficulty": "medium",
+    "expected_changed_files": [
+      "retry.py"
+    ],
+    "fixture": "benchmarks/fixtures/code_tasks/retry_cap",
+    "fixture_sha256": "4c5b063b88600e2d3d7e93bf05cde2c93c65502a20fe37dd7764b8913078aff7",
+    "forbidden_changed_files": [
+      "test_retry.py",
+      "pytest.ini"
+    ],
+    "goal": "为 retry.py 的 retry_delay 增加 maximum_seconds 上限参数，并按测试要求校验参数和截断指数退避。不要修改测试或配置。",
+    "id": "retry-delay-cap",
+    "max_cost_usd": 0.9,
+    "max_steps": 22,
+    "task_type": "feature",
+    "test_command": [
+      "python",
+      "-m",
+      "pytest",
+      "-q"
+    ]
+  },
+  "original_fixture_sha256": "4c5b063b88600e2d3d7e93bf05cde2c93c65502a20fe37dd7764b8913078aff7",
+  "schema_version": 1,
+  "verifier_timeout_sec": 60,
+  "workspace": "/workspace/repo"
+}

@@ -17,10 +17,13 @@ from acp_executor.evidence import atomic_json, read_json
 from acp_executor.identity import Owner
 
 
-def child_fixture(root):
+def child_fixture(root, source_kind="fake"):
     owner = Owner("test", "attempt", "a" * 32, "b" * 64)
     image = "sha256:" + "c" * 64
-    request = {"run": {"snapshot": {"case": {"environment_image": image}}}}
+    real = source_kind == "real"
+    cpus, memory, pids = (1_000_000_000, 2_147_483_648, 256) if real else (500_000_000, 268_435_456, 64)
+    request = {"run": {"snapshot": {"source_kind": source_kind, "config": {"network": real},
+                                    "case": {"environment_image": image}}}}
     objects, commands = {}, []
     atomic_json(root / "input/owner.json", owner.as_dict())
     for role in ("agent", "verifier"):
@@ -28,18 +31,19 @@ def child_fixture(root):
         names = {"container": project + "-main", "network": project + "-net", "volume": project + "-scratch"}
         labels = {**owner.labels(role), "com.docker.compose.project": project, "com.docker.compose.service": "main"}
         plan = {"owner": owner.as_dict(), "role": role, "project": project, "names": names,
-                "image": image, "image_id": image, "mounts": [], "nano_cpus": 500_000_000,
-                "memory_bytes": 268_435_456, "pids_limit": 64, "create": "completed", "start": "completed"}
+                "image": image, "image_id": image, "mounts": [], "nano_cpus": cpus,
+                "memory_bytes": memory, "pids_limit": pids, "network_internal": not (real and role == "agent"),
+                "create": "completed", "start": "completed"}
         atomic_json(root / "shared/intents" / f"{role}.json", plan)
         objects[("container", names["container"])] = {
             "Name": "/" + names["container"], "Id": role + "-id", "Image": image, "Mounts": [],
             "Config": {"User": "10001:10001", "Labels": labels},
-            "HostConfig": {"Privileged": False, "NanoCpus": 500_000_000, "Memory": 268_435_456,
-                           "PidsLimit": 64, "NetworkMode": names["network"]},
+            "HostConfig": {"Privileged": False, "NanoCpus": cpus, "Memory": memory,
+                           "PidsLimit": pids, "NetworkMode": names["network"]},
             "NetworkSettings": {"Networks": {names["network"]: {}}},
             "State": {"Status": "running", "Running": True, "Paused": False, "StartedAt": "2026-11-08T00:00:00Z"},
         }
-        objects[("network", names["network"])] = {"Name": names["network"], "Id": role + "-net-id", "Labels": labels, "Internal": True}
+        objects[("network", names["network"])] = {"Name": names["network"], "Id": role + "-net-id", "Labels": labels, "Internal": plan["network_internal"]}
         objects[("volume", names["volume"])] = {"Name": names["volume"], "Labels": labels}
 
     class ChildDocker:
@@ -64,8 +68,9 @@ def child_fixture(root):
 
 
 @pytest.mark.parametrize("exit_code", [None, 0, 7, -9], ids=["timeout", "success", "failure", "signal"])
-def test_watchdog_stops_children_after_trial_exit_without_control_mount(tmp_path, monkeypatch, exit_code):
-    owner, request, docker, objects, commands = child_fixture(tmp_path)
+@pytest.mark.parametrize("source_kind", ["fake", "real"])
+def test_watchdog_stops_children_after_trial_exit_without_control_mount(tmp_path, monkeypatch, exit_code, source_kind):
+    owner, request, docker, objects, commands = child_fixture(tmp_path, source_kind)
     run = SimpleNamespace(input_sha256=owner.input_sha256, owner=SimpleNamespace(kind=owner.owner_kind, id=owner.owner_id),
                           model_dump=lambda **kwargs: request["run"])
     launch = SimpleNamespace(deadline=(datetime.now(timezone.utc) + timedelta(seconds=.1 if exit_code is None else 60)).isoformat())

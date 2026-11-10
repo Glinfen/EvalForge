@@ -121,6 +121,11 @@ def patchloop_contract(path: Path) -> dict:
         raw = json.loads(path.read_text("utf-8"))
     except ValueError as exc:
         raise EvidenceError("incomplete CLI JSON envelope") from exc
+    return patchloop_projection(raw)
+
+
+def patchloop_projection(raw: dict) -> dict:
+    """Map the public activity projection, shared by probes and collection."""
     if raw.get("schema_version") != "1.0":
         raise EvidenceError("unsupported PatchLoop CLI schema")
     activity = raw.get("activity", [])

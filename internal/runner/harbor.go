@@ -48,10 +48,13 @@ type LifecycleV2 interface {
 type Harbor struct {
 	DataRoot, DeploymentID string
 	Guard                  GuardV2
+	RealRunsEnabled        bool
+	CredentialAllowlist    map[string]bool
 	// A short subprocess reuses TASK-01's audited inventory/cleanup. No Harbor
 	// dependency is loaded in the worker; the helper only imports Python stdlib.
 	Control      func(context.Context, []byte) ([]byte, error)
 	PollInterval time.Duration
+	CollectLive  func(context.Context, ExecutionV2) error
 }
 
 func NewHarbor(dataRoot, hostDataRoot, deployment string, guard GuardV2) (*Harbor, error) {
@@ -86,12 +89,21 @@ func (h *Harbor) operation(ctx context.Context, e ExecutionV2, action string) (O
 		return ObservationV2{}, errors.New("invalid Harbor identity")
 	}
 	req := struct {
-		Action     string    `json:"action"`
-		DataRoot   string    `json:"data_root"`
-		Deployment string    `json:"deployment_id"`
-		Run        RunV2     `json:"run"`
-		Launch     *LaunchV2 `json:"launch,omitempty"`
-	}{action, h.DataRoot, h.DeploymentID, e.Run, e.Launch}
+		Action      string            `json:"action"`
+		DataRoot    string            `json:"data_root"`
+		Deployment  string            `json:"deployment_id"`
+		Run         RunV2             `json:"run"`
+		Launch      *LaunchV2         `json:"launch,omitempty"`
+		Credentials map[string]string `json:"credentials,omitempty"`
+	}{Action: action, DataRoot: h.DataRoot, Deployment: h.DeploymentID, Run: e.Run, Launch: e.Launch}
+	if action == "create" && e.Run.Snapshot.SourceKind == "real" {
+		name := e.Run.Snapshot.Config.CredentialRef
+		if !h.RealRunsEnabled || !h.CredentialAllowlist[name] || os.Getenv(name) == "" {
+			return ObservationV2{}, errors.New("registered agent credential is unavailable")
+		}
+		// Transient stdin only. Credentials never enter run.json, plans, or SQL.
+		req.Credentials = map[string]string{name: os.Getenv(name)}
+	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return ObservationV2{}, err
@@ -155,6 +167,11 @@ func (h *Harbor) EnsureResult(ctx context.Context, e ExecutionV2) (ResultV2, err
 	tick := time.NewTicker(h.PollInterval)
 	defer tick.Stop()
 	for {
+		if h.CollectLive != nil {
+			if err := h.CollectLive(ctx, current); err != nil {
+				return ResultV2{}, err
+			}
+		}
 		if r, ready, err := h.Recover(ctx, current); ready || err != nil {
 			return r, err
 		}

@@ -46,7 +46,7 @@ func harborTestEnv(t *testing.T, point string, hardMS ...int64) *harborEnv {
 		t.Skip("requires isolated Harbor Docker verification")
 	}
 	base := os.Getenv("ACP_HARBOR_EVIDENCE_ROOT")
-	if !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task06-") {
+	if !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task06-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task08-") {
 		t.Fatal("dedicated server evidence root required")
 	}
 	root, err := os.MkdirTemp(base, "owner-")
@@ -70,6 +70,7 @@ func harborTestEnv(t *testing.T, point string, hardMS ...int64) *harborEnv {
 		t.Fatal(err)
 	}
 	s.Harbor = h
+	h.CollectLive = s.CollectLiveEvidence
 	if err = s.RestoreAdmission(ctx, 1, h); err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +263,24 @@ func TestHarborProductionCommitRollbackReimports(t *testing.T) {
 	after, _ := os.ReadFile(filepath.Join(e.root, "control/result.json"))
 	if string(after) != string(sealed) {
 		t.Fatal("reimport changed sealed result")
+	}
+	if os.Getenv("ACP_TRACE_TESTS") == "1" {
+		var events, artifacts, revisions int
+		if err = e.s.Pool.QueryRow(e.ctx, `SELECT (SELECT count(*) FROM trace_events WHERE attempt_id=$1),(SELECT count(*) FROM artifacts WHERE owner_id=$1),(SELECT count(*) FROM trace_revisions WHERE attempt_id=$1)`, e.e.Attempt.ID).Scan(&events, &artifacts, &revisions); err != nil {
+			t.Fatal(err)
+		}
+		if events == 0 || artifacts == 0 || revisions != 1 {
+			t.Fatalf("missing collected evidence: %d events %d artifacts %d revisions", events, artifacts, revisions)
+		}
+		var artifactID string
+		if err = e.s.Pool.QueryRow(e.ctx, `SELECT id FROM artifacts WHERE owner_id=$1 LIMIT 1`, e.e.Attempt.ID).Scan(&artifactID); err != nil {
+			t.Fatal(err)
+		}
+		file, err := e.s.ArtifactV2(e.ctx, artifactID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file.Close()
 	}
 	e.starts(t, 1)
 }
@@ -579,6 +598,12 @@ func TestHarborTrialCrashIndependentCleanup(t *testing.T) {
 	}
 	if a = e.terminal(t); a.State != domain.Failed || !strings.Contains(string(a.Result), "execution_lost") || e.s.Admission.Count() != 0 {
 		t.Fatalf("trial crash did not settle: state=%s owners=%d", a.State, e.s.Admission.Count())
+	}
+	if os.Getenv("ACP_TRACE_TESTS") == "1" {
+		var coverage string
+		if err = e.s.Pool.QueryRow(e.ctx, `SELECT coverage FROM trace_revisions WHERE attempt_id=$1`, a.ID).Scan(&coverage); err != nil || coverage == "complete" {
+			t.Fatal("crashed collection must retain an incomplete revision", coverage, err)
+		}
 	}
 	e.starts(t, 1)
 }

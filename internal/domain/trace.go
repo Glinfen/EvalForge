@@ -51,3 +51,76 @@ type TraceRevision struct {
 	ArtifactSHA256       string `json:"artifact_sha256"`
 	Coverage             string `json:"coverage"`
 }
+
+// Source IDs include an explicit epoch. A replaced/truncated file must never
+// reuse an old ID; ingest cursors describe reception order, not event time.
+type TraceSource struct {
+	SourceID   string `json:"source_id"`
+	Path       string `json:"path"`
+	Identity   string `json:"identity"`
+	FinalSeq   int64  `json:"final_seq"`
+	ByteLength int64  `json:"byte_length"`
+	SHA256     string `json:"sha256"`
+	Truncated  bool   `json:"truncated"`
+}
+type TraceOffset struct {
+	SourceID   string `json:"source_id"`
+	Identity   string `json:"identity"`
+	ByteOffset int64  `json:"byte_offset"`
+	SHA256     string `json:"sha256"`
+	Problem    string `json:"problem"`
+}
+type TraceBatch struct {
+	AttemptID              string
+	SourceID               string
+	Identity               string
+	StartOffset, EndOffset int64
+	PrefixSHA256           string
+	Events                 []TraceEvent
+}
+type TraceAppend struct {
+	Inserted, Duplicates int
+	NextCursor           int64
+}
+type TraceGap struct {
+	SourceID string `json:"source_id"`
+	First    int64  `json:"first"`
+	Last     int64  `json:"last"`
+}
+type TracePage struct {
+	Items         []TraceEvent  `json:"items"`
+	NextCursor    int64         `json:"next_cursor"`
+	HasMore       bool          `json:"has_more"`
+	Completeness  string        `json:"completeness"`
+	Sources       []TraceOffset `json:"sources"`
+	MissingRanges []TraceGap    `json:"missing_ranges"`
+}
+type TraceNode struct {
+	NodeKey    string          `json:"node_key"`
+	NodeOrder  int64           `json:"node_order"`
+	TargetKind string          `json:"target_kind"`
+	TargetRef  json.RawMessage `json:"target_ref"`
+	StepID     int64           `json:"step_id"`
+	Error      bool            `json:"error"`
+}
+type TraceNodePage struct {
+	Items      []TraceNode `json:"items"`
+	NextCursor string      `json:"next_cursor,omitempty"`
+	HasMore    bool        `json:"has_more"`
+}
+
+// NativeTraceManifest binds both received spool boundaries and every original
+// redacted native/log artifact, including empty files and unparsed tail bytes.
+// Converted ATIF is bound separately by the revision's artifact hash.
+func NativeTraceManifest(sources []TraceSource, artifacts []ArtifactV2) ([]byte, error) {
+	native := []ArtifactV2{}
+	for _, a := range artifacts {
+		if a.Role != "atif" && a.Role != "trace_manifest" {
+			native = append(native, a)
+		}
+	}
+	return CanonicalJSON(struct {
+		Sources   []TraceSource `json:"sources"`
+		Artifacts []ArtifactV2  `json:"artifacts"`
+	}{sources, native})
+}

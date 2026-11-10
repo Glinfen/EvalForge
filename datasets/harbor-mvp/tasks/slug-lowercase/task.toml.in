@@ -1,0 +1,14 @@
+schema_version = "1.4"
+artifacts = [{ source = "/workspace/repo", exclude = [".git", ".patchloop", ".pytest_cache", "__pycache__"] }]
+
+[agent]
+timeout_sec = 300
+
+[environment]
+docker_image = "@ENVIRONMENT_IMAGE@"
+cpus = 1
+memory_mb = 2048
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 60

@@ -1,0 +1,39 @@
+{
+  "allowed_changes": [
+    "cache.py"
+  ],
+  "case_id": "cache-ttl-boundary",
+  "forbidden_changes": [
+    "test_cache.py",
+    "pytest.ini"
+  ],
+  "kind": "mvp",
+  "max_steps": 18,
+  "original_case": {
+    "difficulty": "easy",
+    "expected_changed_files": [
+      "cache.py"
+    ],
+    "fixture": "benchmarks/fixtures/code_tasks/cache_ttl",
+    "fixture_sha256": "45731edc88b7b88ee71b00a18cf4e990fc1489cd66d7112f6ffac170ac3a4ca2",
+    "forbidden_changed_files": [
+      "test_cache.py",
+      "pytest.ini"
+    ],
+    "goal": "修复 cache.py 的 TTL 过期边界语义：达到过期时刻的条目必须失效。使现有测试全部通过，不要修改测试或配置。",
+    "id": "cache-ttl-boundary",
+    "max_cost_usd": 0.6,
+    "max_steps": 18,
+    "task_type": "bugfix",
+    "test_command": [
+      "python",
+      "-m",
+      "pytest",
+      "-q"
+    ]
+  },
+  "original_fixture_sha256": "45731edc88b7b88ee71b00a18cf4e990fc1489cd66d7112f6ffac170ac3a4ca2",
+  "schema_version": 1,
+  "verifier_timeout_sec": 60,
+  "workspace": "/workspace/repo"
+}
