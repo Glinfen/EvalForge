@@ -1,0 +1,1518 @@
+[
+  {
+    "name": "G01",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "pass",
+          "case_id": "pass",
+          "case_revision": "pass",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-pass",
+          "default_attempt_id": "attempt-pass",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "fail",
+          "case_id": "fail",
+          "case_revision": "fail",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-fail",
+          "default_attempt_id": "attempt-fail",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": false,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "error",
+          "case_id": "error",
+          "case_revision": "error",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-error",
+          "default_attempt_id": "attempt-error",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "failed",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "grading_failed",
+              "scores": []
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "missing",
+          "case_id": "missing",
+          "case_revision": "missing",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-missing",
+          "default_attempt_id": "attempt-missing",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 4,
+      "p": 1,
+      "f": 1,
+      "v": 2,
+      "planned": 0.25,
+      "valid": 0.5,
+      "coverage": 0.5,
+      "buckets": {
+        "error": 1,
+        "unscored": 1
+      }
+    }
+  },
+  {
+    "name": "G02",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": true,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "pass",
+          "case_id": "pass",
+          "case_revision": "pass",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-pass",
+          "default_attempt_id": "attempt-pass",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "fail",
+          "case_id": "fail",
+          "case_revision": "fail",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-fail",
+          "default_attempt_id": "attempt-fail",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": false,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "error",
+          "case_id": "error",
+          "case_revision": "error",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-error",
+          "default_attempt_id": "attempt-error",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "failed",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "grading_failed",
+              "scores": []
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "pending",
+          "case_id": "pending",
+          "case_revision": "pending",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-pending",
+          "default_attempt_id": "attempt-pending",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "queued",
+          "resources_stopped": false,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 4,
+      "p": 1,
+      "f": 1,
+      "v": 2,
+      "planned": null,
+      "valid": 0.5,
+      "coverage": 0.5,
+      "buckets": {
+        "pending": 1,
+        "error": 1
+      }
+    }
+  },
+  {
+    "name": "G09",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "a",
+          "case_id": "a",
+          "case_revision": "a",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-a",
+          "default_attempt_id": "attempt-a",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "cost.known_usd",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.known_usd",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.known_usd",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "decimal",
+                  "value": "0.10",
+                  "unit": "USD",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "metric": "cost.known_units",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.known_units",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.known_units",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "number",
+                  "value": 1,
+                  "unit": "number",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "metric": "cost.unknown_units",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.unknown_units",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.unknown_units",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "number",
+                  "value": 0,
+                  "unit": "number",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "metric": "cost.coverage_state",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.coverage_state",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.coverage_state",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "category",
+                  "value": "complete",
+                  "unit": "category",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "b",
+          "case_id": "b",
+          "case_revision": "b",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-b",
+          "default_attempt_id": "attempt-b",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "cost.known_usd",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.known_usd",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.known_usd",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "decimal",
+                  "value": "0.20",
+                  "unit": "USD",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "metric": "cost.known_units",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.known_units",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.known_units",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "number",
+                  "value": 1,
+                  "unit": "number",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "metric": "cost.unknown_units",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.unknown_units",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.unknown_units",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "number",
+                  "value": 0,
+                  "unit": "number",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "metric": "cost.coverage_state",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-cost.coverage_state",
+                  "grade_run_id": "grade",
+                  "metric_key": "cost.coverage_state",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "category",
+                  "value": "complete",
+                  "unit": "category",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "c",
+          "case_id": "c",
+          "case_revision": "c",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-c",
+          "default_attempt_id": "attempt-c",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 3,
+      "p": 0,
+      "f": 0,
+      "v": 0,
+      "planned": 0,
+      "valid": null,
+      "coverage": 0,
+      "known_cost": "0.3",
+      "cost_coverage": "unknown"
+    }
+  },
+  {
+    "name": "G12",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "a",
+          "case_id": "a",
+          "case_revision": "a",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-a",
+          "default_attempt_id": "attempt-a",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "metric": "latency.agent_ms",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-latency.agent_ms",
+                  "grade_run_id": "grade",
+                  "metric_key": "latency.agent_ms",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "number",
+                  "value": 10,
+                  "unit": "number",
+                  "source": "rule",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "b",
+          "case_id": "b",
+          "case_revision": "b",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-b",
+          "default_attempt_id": "attempt-b",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": false,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        },
+        {
+          "sample_id": "c",
+          "case_id": "c",
+          "case_revision": "c",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-c",
+          "default_attempt_id": "attempt-c",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 3,
+      "p": 1,
+      "f": 1,
+      "v": 2,
+      "planned": 0.3333333333333333,
+      "valid": 0.5,
+      "coverage": 0.6666666666666666,
+      "latency": {
+        "n_valid": 1,
+        "n_total": 3,
+        "unknown": 2,
+        "min": 10,
+        "max": 10,
+        "p50": 10,
+        "p95": 10
+      }
+    }
+  },
+  {
+    "name": "G14",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "human",
+          "case_id": "human",
+          "case_revision": "human",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-human",
+          "default_attempt_id": "attempt-human",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [
+            {
+              "kind": "manual_code_change",
+              "reason": "fixed fixture",
+              "evidence": [],
+              "source": "human_declaration"
+            }
+          ],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 1,
+      "p": 0,
+      "f": 0,
+      "v": 0,
+      "planned": 0,
+      "valid": null,
+      "coverage": 0,
+      "buckets": {
+        "intervened": 1
+      }
+    }
+  },
+  {
+    "name": "G14_assisted",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "assisted",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "human",
+          "case_id": "human",
+          "case_revision": "human",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-human",
+          "default_attempt_id": "attempt-human",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "succeeded",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [
+            {
+              "kind": "manual_code_change",
+              "reason": "fixed fixture",
+              "evidence": [],
+              "source": "human_declaration"
+            }
+          ],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 1,
+      "p": 1,
+      "f": 0,
+      "v": 1,
+      "planned": 1,
+      "valid": 1,
+      "coverage": 1
+    }
+  },
+  {
+    "name": "G15",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "timeout",
+          "case_id": "timeout",
+          "case_revision": "timeout",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-timeout",
+          "default_attempt_id": "attempt-timeout",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "timed_out",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": false,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 1,
+      "p": 1,
+      "f": 0,
+      "v": 1,
+      "planned": 1,
+      "valid": 1,
+      "coverage": 1
+    }
+  },
+  {
+    "name": "G15_normal",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "normal_completion_required",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "timeout",
+          "case_id": "timeout",
+          "case_revision": "timeout",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-timeout",
+          "default_attempt_id": "attempt-timeout",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "timed_out",
+          "resources_stopped": true,
+          "cancelled": false,
+          "normal_completion": false,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 1,
+      "p": 0,
+      "f": 0,
+      "v": 0,
+      "planned": 0,
+      "valid": null,
+      "coverage": 0,
+      "buckets": {
+        "unscored": 1
+      }
+    }
+  },
+  {
+    "name": "G16",
+    "manifest": {
+      "schema": "acp.assessment/1",
+      "experiment_id": "experiment",
+      "rules_version": "acp-aggregate-1",
+      "cutoff": "2026-11-10T00:00:00Z",
+      "partial": false,
+      "source_kind": "fake",
+      "protocol": {
+        "completion_policy": "artifact_verification",
+        "cancellation_policy": "exclude_user_cancelled",
+        "cohort": "autonomous",
+        "comparison_variables": []
+      },
+      "selection_policy": "first_attempt/first_grade_per_metric",
+      "profile_ids": [
+        "base"
+      ],
+      "items": [
+        {
+          "sample_id": "cancel",
+          "case_id": "cancel",
+          "case_revision": "cancel",
+          "profile_id": "base",
+          "repeat_index": 1,
+          "input_sha256": "fixed",
+          "attempt_id": "attempt-cancel",
+          "default_attempt_id": "attempt-cancel",
+          "ordinal": 1,
+          "replacement_reason": "",
+          "state": "cancelled",
+          "resources_stopped": true,
+          "cancelled": true,
+          "normal_completion": true,
+          "error_category": "",
+          "error_source": "",
+          "missing_reason": "",
+          "interventions": [],
+          "metrics": [
+            {
+              "metric": "task.pass",
+              "grade_run_id": "grade",
+              "default_grade_run_id": "grade",
+              "replacement_reason": "",
+              "state": "succeeded",
+              "resources_stopped": true,
+              "evaluator_revision_id": "evaluator",
+              "evaluator_sha256": "fixed",
+              "input_manifest_sha256": "fixed",
+              "error_category": "",
+              "missing_reason": "",
+              "scores": [
+                {
+                  "score_id": "score-task.pass",
+                  "grade_run_id": "grade",
+                  "metric_key": "task.pass",
+                  "metric_version": "1",
+                  "target_kind": "attempt",
+                  "target_key": "attempt",
+                  "status": "valid",
+                  "reason_code": "",
+                  "value_type": "boolean",
+                  "value": true,
+                  "unit": "boolean",
+                  "source": "verifier",
+                  "producer_revision": "fixture@1",
+                  "evidence": [],
+                  "created_at": "2026-11-10T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "conditions": {
+            "source_kind": "fake",
+            "budget": "fixed",
+            "environment": "fixed"
+          }
+        }
+      ],
+      "operations": []
+    },
+    "expected": {
+      "n": 1,
+      "p": 0,
+      "f": 0,
+      "v": 0,
+      "planned": 0,
+      "valid": null,
+      "coverage": 0,
+      "buckets": {
+        "cancelled": 1
+      }
+    }
+  }
+]

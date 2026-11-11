@@ -35,7 +35,16 @@ func TestAdmissionRestoresSharedOwnersAndNeverDoubleCharges(t *testing.T) {
 		t.Fatal("concurrent adoption changed owner count")
 	}
 	metrics, err := m.Registry.Gather()
-	if err != nil || len(metrics) != 6 {
-		t.Fatal("invalid registry", err, len(metrics))
+	if err != nil {
+		t.Fatal("invalid registry", err)
+	}
+	found := false
+	for _, metric := range metrics {
+		if metric.GetName() == "acp_execution_active_owners" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("admission occupancy metric missing")
 	}
 }

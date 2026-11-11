@@ -42,13 +42,3 @@ type Assessment struct {
 	ManifestSHA256 string          `json:"manifest_sha256"`
 	Partial        bool            `json:"partial"`
 }
-type BadCaseRevision struct {
-	ID              string          `json:"id"`
-	BadCaseID       string          `json:"bad_case_id"`
-	AssessmentID    *string         `json:"assessment_id"`
-	AttemptID       string          `json:"attempt_id"`
-	TraceRevisionID *string         `json:"trace_revision_id"`
-	ScoreID         *string         `json:"score_id"`
-	Evidence        []EvidenceRef   `json:"evidence"`
-	Annotation      json.RawMessage `json:"annotation"`
-}

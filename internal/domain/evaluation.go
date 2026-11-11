@@ -150,4 +150,8 @@ type GradeRun struct {
 	ParentID            *string         `json:"parent_id"`
 	State               State           `json:"state"`
 	ErrorCategory       *string         `json:"error_category"`
+	CancelRequestedAt   *time.Time      `json:"cancel_requested_at"`
+	StartedAt           *time.Time      `json:"started_at"`
+	FinishedAt          *time.Time      `json:"finished_at"`
+	CreatedAt           time.Time       `json:"created_at"`
 }

@@ -18,11 +18,26 @@ import (
 // control lock. FreshLaunch is true only in the transaction that fixes it.
 type ExecutionV2 struct {
 	Attempt     domain.Attempt
+	Grade       *domain.GradeRun
 	Run         RunV2
 	Launch      *LaunchV2
 	FreshLaunch bool
 	Sealed      bool
 }
+
+func (e ExecutionV2) WorkState() domain.State {
+	if e.Grade != nil {
+		return e.Grade.State
+	}
+	return e.Attempt.State
+}
+func (e ExecutionV2) CancelRequested() bool {
+	if e.Grade != nil {
+		return e.Grade.CancelRequestedAt != nil
+	}
+	return e.Attempt.CancelRequestedAt != nil
+}
+
 type ResourceV2 struct {
 	Key     string            `json:"key"`
 	Kind    string            `json:"kind"`
@@ -96,7 +111,7 @@ func (h *Harbor) operation(ctx context.Context, e ExecutionV2, action string) (O
 		Launch      *LaunchV2         `json:"launch,omitempty"`
 		Credentials map[string]string `json:"credentials,omitempty"`
 	}{Action: action, DataRoot: h.DataRoot, Deployment: h.DeploymentID, Run: e.Run, Launch: e.Launch}
-	if action == "create" && e.Run.Snapshot.SourceKind == "real" {
+	if action == "create" && e.Run.Owner.Kind == "attempt" && e.Run.Snapshot.SourceKind == "real" {
 		name := e.Run.Snapshot.Config.CredentialRef
 		if !h.RealRunsEnabled || !h.CredentialAllowlist[name] || os.Getenv(name) == "" {
 			return ObservationV2{}, errors.New("registered agent credential is unavailable")
@@ -187,11 +202,11 @@ func (h *Harbor) Recover(ctx context.Context, e ExecutionV2) (ResultV2, bool, er
 	if err != nil {
 		return ResultV2{}, false, err
 	}
-	if o.State == "absent" && current.Launch == nil && !current.Sealed && current.Attempt.CancelRequestedAt == nil && current.Attempt.State != domain.CleanupRequired {
+	if o.State == "absent" && current.Launch == nil && !current.Sealed && !current.CancelRequested() && current.WorkState() != domain.CleanupRequired {
 		return ResultV2{}, false, nil
 	}
 	expired := current.Launch != nil && !time.Now().Before(current.Launch.Deadline)
-	if (o.State == "running" || o.State == "created" || o.State == "prepared") && !expired && !current.Sealed && current.Attempt.CancelRequestedAt == nil && current.Attempt.State != domain.CleanupRequired {
+	if (o.State == "running" || o.State == "created" || o.State == "prepared") && !expired && !current.Sealed && !current.CancelRequested() && current.WorkState() != domain.CleanupRequired {
 		return ResultV2{}, false, nil
 	}
 	stopped, err := h.Stop(ctx, current)
@@ -237,9 +252,13 @@ func LostResultV2(run RunV2, category string) ResultV2 {
 		state = domain.Cancelled
 	}
 	cause := &ProtocolErrorV2{Category: category, Stage: "cleanup", Message: "execution ended without a complete result"}
-	return ResultV2{ProtocolVersion: domain.ProtocolV2, Owner: run.Owner, AttemptID: run.AttemptID, SampleID: run.SampleID, InputSHA256: run.InputSHA256, ActualVersions: run.RequiredVersions,
+	r := ResultV2{ProtocolVersion: domain.ProtocolV2, Owner: run.Owner, AttemptID: run.AttemptID, SampleID: run.SampleID, InputSHA256: run.InputSHA256, ActualVersions: run.RequiredVersions,
 		AgentExecution: &AgentExecutionV2{State: state, Error: cause}, InitialEvaluation: EvaluationV2{GradeRunID: run.InitialGradeID, State: domain.Failed, Error: cause, Scores: []domain.Score{}},
 		Collection: CollectionV2{State: "partial", TraceCompleteness: "unavailable", ResourcesStopped: true, Sources: []TraceSourceV2{}}, ArtifactManifest: []domain.ArtifactV2{}}
+	if run.Owner.Kind == "grade" {
+		r.AgentExecution = nil
+	}
+	return r
 }
 func (h *Harbor) collect(e ExecutionV2, expired bool) (ResultV2, error) {
 	root, err := os.OpenRoot(h.root(e))
@@ -272,7 +291,7 @@ func (h *Harbor) collect(e ExecutionV2, expired bool) (ResultV2, error) {
 			category = "protocol_error"
 		} else if expired {
 			category = "timeout"
-		} else if e.Attempt.CancelRequestedAt != nil {
+		} else if e.CancelRequested() {
 			category = "user_cancelled"
 		}
 		r, err = SealResultV2(LostResultV2(e.Run, category), e.Run)

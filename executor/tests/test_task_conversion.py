@@ -63,12 +63,20 @@ def test_mvp_tampered_tests_and_infrastructure_have_different_verdicts(tmp_path)
     assert (result.verdict, result.category) == ("error", "fixture_mismatch")
 
 
-def test_task_materialization_binds_images_and_installs_immutably(tmp_path):
+def test_task_materialization_binds_images_and_installs_immutably(tmp_path, monkeypatch):
     template = ROOT / "datasets/harbor-mvp"
     images = {p.name: "sha256:" + "c" * 64 for p in TASKS.iterdir()}
     out = tmp_path / "prepared"
     dataset = materialize(template, images, out)
     assert len(dataset["manifest"]["tasks"]) == 6
+    import prepare_harbor_tasks
+    with monkeypatch.context() as legacy:
+        legacy.setattr(prepare_harbor_tasks, "REPLAY_SCHEMA", "acp.replay/1")
+        previous = materialize(template, images, tmp_path / "legacy-prepared")
+    assert dataset["manifest"]["revision"] != previous["manifest"]["revision"]
+    for current, old in zip(dataset["manifest"]["tasks"], previous["manifest"]["tasks"], strict=True):
+        assert current["id"] == old["id"] and current["baseline_sha256"] == old["baseline_sha256"]
+        assert current["verifier_revision"] != old["verifier_revision"]
     assert install(out, tmp_path / "data") == dataset
     assert install(out, tmp_path / "data") == dataset
     for case in dataset["manifest"]["tasks"]:

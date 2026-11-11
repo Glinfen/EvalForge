@@ -45,7 +45,7 @@ func (s *Service) idempotent(ctx context.Context, operation, key string, input a
 // unique (operation,key) insert chooses the winner. A loser rolls back ALL its
 // business/queue writes and reads the committed winner. Retry contenders that
 // waited on the Task row also recheck the key before returning active_attempt.
-func idempotent[T any](s *Service, ctx context.Context, operation, key string, input any, work func(pgx.Tx) (T, error)) (AcceptedResponse[T], error) {
+func idempotent[T any](s *Service, ctx context.Context, operation, key string, input any, work func(pgx.Tx) (T, error), options ...pgx.TxOptions) (AcceptedResponse[T], error) {
 	if !idempotencyKey.MatchString(key) {
 		return AcceptedResponse[T]{}, problem(422, "invalid_idempotency_key", "Idempotency-Key must be 1-128 visible ASCII characters")
 	}
@@ -60,7 +60,11 @@ func idempotent[T any](s *Service, ctx context.Context, operation, key string, i
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return AcceptedResponse[T]{}, translate(err)
 	}
-	tx, err := s.Pool.Begin(ctx)
+	var txOptions pgx.TxOptions
+	if len(options) > 0 {
+		txOptions = options[0]
+	}
+	tx, err := s.Pool.BeginTx(ctx, txOptions)
 	if err != nil {
 		return AcceptedResponse[T]{}, translate(err)
 	}

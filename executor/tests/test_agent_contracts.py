@@ -8,10 +8,23 @@ import pytest
 from harbor.agents.installed.codex import Codex, CodexOptions
 from harbor.models.trajectories import Trajectory
 
-from acp_executor.agent_contracts import EvidenceError, codex_contract, jsonl, patchloop_contract
+from acp_executor.agent_contracts import EvidenceError, bind_codex_usage, codex_contract, jsonl, patchloop_contract, patchloop_projection
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "testdata/vnext"
+
+
+@pytest.mark.parametrize("raw", [[], {"schema_version": "1.0", "activity": [None]},
+    {"schema_version": "1.0", "activity": [{"type": "model.completed", "data": []}]},
+    {"schema_version": "1.0", "activity": [], "report": []}])
+def test_patchloop_malformed_objects_raise_evidence_error(raw):
+    with pytest.raises(EvidenceError):
+        patchloop_projection(raw)
+
+
+def test_codex_malformed_usage_raises_evidence_error():
+    with pytest.raises(EvidenceError, match="usage"):
+        bind_codex_usage(None, [{"type": "token_usage_record", "payload": {"response_id": "r", "usage": None}}], complete=True)
 
 
 def test_provenance_hashes_and_pinned_adapter():

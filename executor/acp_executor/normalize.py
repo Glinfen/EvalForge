@@ -1,12 +1,11 @@
 """Versioned ATIF conversion; schema validity and collection coverage differ."""
 import json
-import tempfile
 from pathlib import Path
 
 from harbor.models.trajectories import Trajectory
-from acp_executor.agent_contracts import ContractCodex, EvidenceError, patchloop_projection
+from acp_executor.agent_contracts import EvidenceError, bind_codex_usage, codex_trajectory, jsonl, object_list, object_value, patchloop_projection
 
-CONVERTER = "acp-atif-1-harbor-0.25.0"
+CONVERTER = "acp-atif-3-harbor-0.25.0"
 
 
 def guardrails(files: dict[str, Path]) -> list[dict]:
@@ -22,7 +21,7 @@ def guardrails(files: dict[str, Path]) -> list[dict]:
                 continue
             if not isinstance(row.get("data"),dict):
                 raise EvidenceError("invalid native result")
-            for activity in row["data"].get("activity", []):
+            for activity in object_list(row["data"].get("activity", []), "PatchLoop activity"):
                 if activity.get("type") not in {"approval.waiting", "tool.blocked", "policy.denied"}:
                     continue
                 identity = str(activity["sequence"]) + ":" + activity["type"]
@@ -37,30 +36,40 @@ def normalize(kind: str, files: dict[str, Path]) -> tuple[dict | None, str]:
     if kind == "patchloop":
         paths = [p for name, p in files.items() if name.endswith("/events.jsonl")]
         if len(paths) == 1:
-            rows = [json.loads(line) for line in paths[0].read_text("utf-8").splitlines()]
+            rows, partial = jsonl(paths[0], max_bytes=64 * 1024 * 1024)
             results = [r for r in rows if r.get("type") == "result"]
-            if len(results) != 1 or results[0] is not rows[-1]:
+            if partial or len(results) != 1 or results[0] is not rows[-1]:
                 return None, "gapped"
-            raw = dict(results[0]["data"])
+            raw = dict(object_value(results[0].get("data"), "PatchLoop result"))
             raw.update(schema_version="1.0", status=raw.get("status", raw.get("outcome", "unknown")))
             mapped = patchloop_projection(raw)
             trajectory = mapped["trajectory"]
             if mapped["pending_tool_ids"]:
                 coverage = "gapped"
     elif kind == "codex":
+        events, usage_complete = [], False
+        rollouts = [p for name, p in files.items() if name.endswith(".jsonl") and ("rollout" in name or "/sessions/" in name)]
+        if len(rollouts) == 1:
+            # Production snapshots use the collector's 64 MiB raw quota; the
+            # contract probe's smaller default is not a collection limit.
+            events, partial = jsonl(rollouts[0], max_bytes=64 * 1024 * 1024)
+            # EOF alone is not a closed request population. A later task start
+            # invalidates an earlier completion in the same native session.
+            boundaries = [object_value(e.get("payload"), "Codex event").get("type")
+                          for e in events if e.get("type") == "event_msg"]
+            boundary = next((kind for kind in reversed(boundaries)
+                if kind in {"task_started", "task_complete", "turn_aborted"}), None)
+            usage_complete = not partial and boundary == "task_complete"
+            if partial or not usage_complete:
+                coverage = "gapped"
         native_atif = [p for name, p in files.items() if name.endswith("/trajectory.json")]
         if len(native_atif) == 1:
             trajectory = Trajectory.model_validate_json(native_atif[0].read_bytes())
+        elif len(rollouts) == 1:
+            trajectory = codex_trajectory(events)
         else:
-            rollouts = [p for name, p in files.items() if name.endswith(".jsonl") and ("rollout" in name or "/sessions/" in name)]
-            if len(rollouts) == 1:
-                with tempfile.TemporaryDirectory(prefix="acp-atif-") as temp:
-                    directory = Path(temp)
-                    (directory / "rollout.jsonl").write_bytes(rollouts[0].read_bytes())
-                    converter = ContractCodex(logs_dir=directory, model_name=None, version="0.157.1", config={})
-                    trajectory = converter._convert_events_to_trajectory(directory)
-            else:
-                coverage = "gapped"
+            coverage = "gapped"
+        bind_codex_usage(trajectory, events, complete=usage_complete)
     if trajectory is None:
         return None, "unavailable" if coverage == "complete" else coverage
     # Do not infer zero calls or successful tools from absent observations.

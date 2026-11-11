@@ -3,6 +3,7 @@ package api
 import (
 	"agentcontrolplane/internal/artifacts"
 	"agentcontrolplane/internal/domain"
+	"agentcontrolplane/internal/evaluation"
 	"context"
 	"errors"
 	"io"
@@ -16,6 +17,15 @@ import (
 )
 
 type Backend interface {
+	CreateBadCase(context.Context, string, service.BadCaseInput) (service.BadCaseCreatedResponse, error)
+	ReviseBadCase(context.Context, string, string, service.BadCasePatch) (service.BadCaseCreatedResponse, error)
+	BadCase(context.Context, string, string) (service.BadCaseView, error)
+	BadCases(context.Context, service.BadCaseQuery) (service.BadCasePage, error)
+	BadCaseRevisions(context.Context, string, service.PageInput) (service.BadCaseRevisionPage, error)
+	ExportBadCase(context.Context, string, string) (service.BadCaseExport, error)
+	CreateAssessment(context.Context, string, service.AssessmentInput) (service.AssessmentCreatedResponse, error)
+	Assessment(context.Context, string) (evaluation.AssessmentReport, error)
+	ProvisionalAssessment(context.Context, string) (evaluation.AssessmentReport, error)
 	Submit(context.Context, string, service.SubmitInput) (service.CreatedResponse, error)
 	Retry(context.Context, string, string) (service.CreatedResponse, error)
 	Cancel(context.Context, string) (service.CancelResponse, error)
@@ -42,6 +52,10 @@ type Backend interface {
 	TraceEvents(context.Context, string, int64, int) (domain.TracePage, error)
 	TraceRevisions(context.Context, string) ([]domain.TraceRevision, error)
 	TraceNodes(context.Context, string, service.NodeQuery) (domain.TraceNodePage, error)
+	CreateGrade(context.Context, string, string, service.GradeInput) (service.GradeCreatedResponse, error)
+	Grade(context.Context, string, string, int) (service.GradeView, error)
+	Grades(context.Context, string, string, int) (service.GradePage, error)
+	GradeEvaluators(context.Context) ([]domain.EvaluatorRevision, error)
 }
 type Server struct {
 	Handler http.Handler
@@ -70,6 +84,9 @@ func NewServer(token string, backend Backend, ready func(context.Context) error)
 	registerComparison(app, backend)
 	registerArtifacts(app, backend)
 	registerTraces(app, backend)
+	registerEvaluations(app, backend)
+	registerAssessments(app, backend)
+	registerBadCases(app, backend, token)
 	return &Server{Handler: router, API: app}, nil
 }
 

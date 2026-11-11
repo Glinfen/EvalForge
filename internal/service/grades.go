@@ -1,0 +1,530 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"agentcontrolplane/internal/artifacts"
+	"agentcontrolplane/internal/domain"
+	"agentcontrolplane/internal/evaluation"
+	"agentcontrolplane/internal/queue"
+	"agentcontrolplane/internal/runner"
+	"agentcontrolplane/internal/store"
+	traceingest "agentcontrolplane/internal/trace"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+)
+
+type GradeInput struct {
+	Mode            string `json:"mode" enum:"trace_rule,verifier_replay"`
+	EvaluatorID     string `json:"evaluator_revision_id" format:"uuid"`
+	TraceRevisionID string `json:"trace_revision_id,omitempty"`
+	ParentID        string `json:"parent_grade_run_id" format:"uuid"`
+	Reason          string `json:"reason" minLength:"1" maxLength:"500"`
+	Retry           bool   `json:"retry"`
+}
+type GradeCreated struct {
+	ID          string       `json:"grade_run_id"`
+	AttemptID   string       `json:"attempt_id"`
+	State       domain.State `json:"state"`
+	InputSHA256 string       `json:"input_sha256"`
+}
+type GradeCreatedResponse = AcceptedResponse[GradeCreated]
+type GradeView struct {
+	ID               string         `json:"id"`
+	AttemptID        string         `json:"attempt_id"`
+	EvaluatorID      string         `json:"evaluator_revision_id"`
+	InputSHA256      string         `json:"input_sha256"`
+	Trigger          string         `json:"trigger"`
+	ParentID         *string        `json:"parent_grade_run_id"`
+	RetryOf          *string        `json:"retry_of"`
+	State            domain.State   `json:"state"`
+	ErrorCategory    *string        `json:"error_category"`
+	ResourcesStopped bool           `json:"resources_stopped"`
+	Scores           []domain.Score `json:"scores"`
+	HasMoreScores    bool           `json:"has_more_scores"`
+	NextScoreCursor  string         `json:"next_score_cursor,omitempty"`
+}
+
+func evidenceInsufficient() error {
+	return problem(422, "evidence_insufficient", "fixed evidence, schema, baseline or content hash is unavailable")
+}
+
+func (s *Service) CreateGrade(ctx context.Context, id, key string, in GradeInput) (GradeCreatedResponse, error) {
+	var err error
+	id, err = normalizeID(id)
+	if err != nil {
+		return GradeCreatedResponse{}, err
+	}
+	if !domain.OneOf(in.Mode, "trace_rule", "verifier_replay") || !domain.ValidID(in.EvaluatorID) || !domain.ValidID(in.ParentID) || len(strings.TrimSpace(in.Reason)) == 0 || len(in.Reason) > 500 || strings.ContainsRune(in.Reason, 0) || in.TraceRevisionID != "" && !domain.ValidID(in.TraceRevisionID) || !idempotencyKey.MatchString(key) {
+		return GradeCreatedResponse{}, problem(422, "invalid_input", "invalid grading selection or Idempotency-Key")
+	}
+	if in.Mode == "trace_rule" && !domain.ValidID(in.TraceRevisionID) {
+		return GradeCreatedResponse{}, problem(422, "invalid_input", "trace_rule requires a trace_revision_id")
+	}
+	operation := "POST /api/v2/attempts/" + id + "/grade-runs@" + s.deployment()
+	request, _ := domain.CanonicalJSON(in)
+	st := store.New(s.Pool)
+	if record, err := st.Idempotency(ctx, operation, key); err == nil {
+		return replay[GradeCreated](record, domain.SHA256(request))
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return GradeCreatedResponse{}, translate(err)
+	}
+	a, err := st.Attempt(ctx, id)
+	if err != nil {
+		return GradeCreatedResponse{}, translate(err)
+	}
+	if a.ProtocolMajor != 2 {
+		return GradeCreatedResponse{}, evidenceInsufficient()
+	}
+	if !a.State.Terminal() {
+		return GradeCreatedResponse{}, problem(409, "execution_active", "source execution is not sealed")
+	}
+	if a.DeploymentID != s.deployment() {
+		return GradeCreatedResponse{}, problem(409, "deployment_mismatch", "source belongs to another deployment")
+	}
+	parent, err := st.Grade(ctx, in.ParentID)
+	if err != nil {
+		return GradeCreatedResponse{}, translate(err)
+	}
+	if parent.AttemptID != id || !parent.State.Terminal() || in.Retry && parent.State != domain.Failed {
+		return GradeCreatedResponse{}, problem(409, "grade_active", "parent must be a terminal grade for this attempt; retry requires failure")
+	}
+	evaluator, err := st.Evaluator(ctx, in.EvaluatorID)
+	if err != nil {
+		return GradeCreatedResponse{}, translate(err)
+	}
+	e, _, err := st.ExecutionV2(ctx, a)
+	if err != nil {
+		return GradeCreatedResponse{}, translate(err)
+	}
+	run, err := s.buildGrade(ctx, e, in, evaluator)
+	if err != nil {
+		return GradeCreatedResponse{}, err
+	}
+	return idempotent(s, ctx, operation, key, in, func(tx pgx.Tx) (GradeCreated, error) {
+		trigger := "regrade"
+		if in.Retry {
+			trigger = "retry"
+		}
+		return s.insertGrade(ctx, tx, run, trigger, in.Retry)
+	})
+}
+
+func (s *Service) insertGrade(ctx context.Context, tx pgx.Tx, run runner.RunV2, trigger string, retry bool) (GradeCreated, error) {
+	st := store.New(tx)
+	if err := st.RegisterEvaluator(ctx, run.Grading.Evaluator); err != nil {
+		return GradeCreated{}, err
+	}
+	job, err := s.Queue.InsertTx(ctx, tx, queue.GradeArgs{GradeID: run.Owner.ID}, &river.InsertOpts{Queue: queue.Name(s.deployment())})
+	if err != nil {
+		return GradeCreated{}, err
+	}
+	g := domain.GradeRun{ID: run.Owner.ID, AttemptID: run.AttemptID, EvaluatorRevisionID: run.EvaluatorRevisionID, Trigger: trigger, ParentID: &run.Grading.ParentID}
+	if retry {
+		g.RetryOf = g.ParentID
+	}
+	if err = st.InsertGrade(ctx, g, run, s.deployment(), job.Job.ID); err != nil {
+		return GradeCreated{}, err
+	}
+	raw, _ := domain.CanonicalJSON(run)
+	return GradeCreated{ID: g.ID, AttemptID: g.AttemptID, State: domain.Queued, InputSHA256: domain.SHA256(raw)}, nil
+}
+
+// Hashing, archive traversal and task-tree checks deliberately precede the
+// short business/queue transaction. All selected database evidence is immutable.
+func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in GradeInput, ev domain.EvaluatorRevision) (runner.RunV2, error) {
+	var out runner.RunV2
+	if ev.Network || ev.UsesModel {
+		return out, problem(422, "evaluator_unavailable", "only registered offline evaluators are enabled")
+	}
+	st := store.New(s.Pool)
+	g := &runner.GradeInputV2{Mode: in.Mode, Evaluator: ev, ParentID: in.ParentID, Reason: in.Reason, Nodes: []domain.TraceNode{}, Artifacts: []domain.ArtifactV2{}, Facts: json.RawMessage(`{}`)}
+	ids := []string{}
+	if in.Mode == "trace_rule" {
+		expected := evaluation.Rules(e.Run.ExecutorImage)
+		var config struct {
+			Mode        string                     `json:"mode"`
+			ToolSchemas map[string]json.RawMessage `json:"tool_schemas"`
+		}
+		if json.Unmarshal(ev.Config, &config) != nil || config.Mode != "trace_rule" || ev.Name != expected.Name || ev.CodeSHA256 != expected.CodeSHA256 || ev.Image != e.Run.ExecutorImage || ev.TimeoutMS <= 0 || ev.TimeoutMS > 300000 {
+			return out, problem(422, "evaluator_unavailable", "rule revision is not installed in this executor")
+		}
+		var revision domain.TraceRevision
+		err := s.Pool.QueryRow(ctx, `SELECT id,attempt_id,native_manifest_sha256,converter_revision,atif_schema,artifact_id,artifact_sha256,coverage FROM trace_revisions WHERE id=$1 AND attempt_id=$2`, in.TraceRevisionID, e.Attempt.ID).Scan(&revision.ID, &revision.AttemptID, &revision.NativeManifestSHA256, &revision.ConverterRevision, &revision.ATIFSchema, &revision.ArtifactID, &revision.ArtifactSHA256, &revision.Coverage)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return out, evidenceInsufficient()
+			}
+			return out, translate(err)
+		}
+		if !domain.OneOf(revision.ATIFSchema, "ATIF-v1.8", "unavailable") {
+			return out, evidenceInsufficient()
+		}
+		g.Trace = &revision
+		ids = append(ids, revision.ArtifactID)
+		g.Nodes, err = st.TraceNodes(ctx, revision.ID, -1, 501, "", 0, false)
+		if err != nil {
+			return out, translate(err)
+		}
+		if len(g.Nodes) > 500 {
+			return out, problem(422, "grade_limit", "trace exceeds the bounded grade target limit")
+		}
+	} else {
+		cfg, err := evaluation.Verifier(ev)
+		if err != nil || ev.Image != e.Run.Snapshot.Case.EnvironmentImage {
+			return out, evidenceInsufficient()
+		}
+		if err = verifyTaskTree(s.DataRoot, cfg); err != nil {
+			return out, evidenceInsufficient()
+		}
+		rows, err := s.Pool.Query(ctx, `SELECT id::text FROM artifacts WHERE owner_kind='attempt' AND owner_id=$1 AND role='replay_bundle' AND state='published' ORDER BY id`, e.Attempt.ID)
+		if err != nil {
+			return out, translate(err)
+		}
+		for rows.Next() {
+			var id string
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return out, translate(err)
+			}
+			ids = append(ids, id)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return out, translate(err)
+		}
+		if len(ids) != 1 {
+			return out, evidenceInsufficient()
+		}
+	}
+	// Server-clock durations and executor measurements are kept in separate,
+	// explicit intervals. Missing endpoints remain absent, never zero-filled.
+	facts := map[string]any{}
+	var queueMS, endMS *int64
+	err := s.Pool.QueryRow(ctx, `SELECT (extract(epoch FROM (s.launch_requested_at-a.created_at))*1000)::bigint,(extract(epoch FROM (s.resources_stopped_at-a.created_at))*1000)::bigint FROM execution_sessions s JOIN attempts a ON a.id=s.attempt_id WHERE s.owner_kind='attempt' AND s.owner_id=$1 AND s.resources_stopped_at IS NOT NULL`, e.Attempt.ID).Scan(&queueMS, &endMS)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, evidenceInsufficient()
+		}
+		return out, translate(err)
+	}
+	if queueMS != nil {
+		facts["latency.queue_ms"] = *queueMS
+	}
+	if endMS != nil {
+		facts["latency.end_to_end_ms"] = *endMS
+	}
+	var recordID string
+	err = s.Pool.QueryRow(ctx, `SELECT id::text FROM artifacts WHERE owner_kind='attempt' AND owner_id=$1 AND role='verifier_record' AND state='published' ORDER BY id LIMIT 1`, e.Attempt.ID).Scan(&recordID)
+	if err == nil && in.Mode == "trace_rule" {
+		ids = append(ids, recordID)
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return out, translate(err)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		a, deployment, err := st.ArtifactV2(ctx, id)
+		if err != nil {
+			return out, evidenceInsufficient()
+		}
+		if a.Owner != (domain.Owner{Kind: "attempt", ID: e.Attempt.ID}) || deployment != s.deployment() {
+			return out, evidenceInsufficient()
+		}
+		root, err := traceingest.OwnerRoot(s.DataRoot, deployment, a.Owner)
+		if err != nil {
+			return out, evidenceInsufficient()
+		}
+		f, err := artifacts.OpenPublishedFile(root, a)
+		if err != nil {
+			return out, evidenceInsufficient()
+		}
+		if a.Role == "replay_bundle" {
+			cfg, _ := evaluation.Verifier(ev)
+			err = evaluation.CheckReplay(f, a.Size, cfg.ReplayIdentitySHA256)
+		}
+		if a.Role == "verifier_record" {
+			var raw []byte
+			raw, err = io.ReadAll(io.LimitReader(f, domain.MaxProtocolBytes+1))
+			var record evaluation.VerifierRecord
+			if err == nil && domain.DecodeStrict(raw, &record) == nil {
+				for k, v := range record.Measurements {
+					facts[k] = v
+				}
+			}
+		}
+		if a.Role == "atif" || a.Role == "trace_manifest" {
+			var raw []byte
+			raw, err = io.ReadAll(io.LimitReader(f, domain.MaxRawTraceBytes+1))
+			if err == nil {
+				var schema map[string]json.RawMessage
+				if json.Unmarshal(raw, &schema) != nil {
+					err = errors.New("invalid trace schema")
+				}
+			}
+			if g.Trace == nil || a.SHA256 != g.Trace.ArtifactSHA256 {
+				err = errors.New("trace artifact hash mismatch")
+			}
+		}
+		f.Close()
+		if err != nil {
+			return out, evidenceInsufficient()
+		}
+		g.Artifacts = append(g.Artifacts, a)
+	}
+	g.Facts, _ = domain.CanonicalJSON(facts)
+	out = e.Run
+	out.Owner = domain.Owner{Kind: "grade", ID: uuid.NewString()}
+	out.InitialGradeID = out.Owner.ID
+	out.EvaluatorRevisionID = ev.ID
+	out.Grading = g
+	out.Evidence = []domain.EvidenceRef{}
+	for _, a := range g.Artifacts {
+		out.Evidence = append(out.Evidence, domain.EvidenceRef{Kind: "artifact", ID: a.ID, SHA256: a.SHA256})
+	}
+	raw, err := domain.CanonicalJSON(out)
+	if err != nil || len(raw) > domain.MaxProtocolBytes {
+		return out, evidenceInsufficient()
+	}
+	out.InputSHA256, err = runner.RunHashV2(raw)
+	if err == nil {
+		err = out.Validate()
+	}
+	return out, err
+}
+
+func verifyTaskTree(root string, c evaluation.VerifierConfig) error {
+	base := filepath.Join(root, "tasks", c.SourceSHA256, filepath.FromSlash(c.TaskPath))
+	resolved, err := filepath.EvalSymlinks(base)
+	if err != nil || resolved != base {
+		return errors.New("unsafe prepared task")
+	}
+	entries := []map[string]any{}
+	var total int64
+	err = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return errors.New("unsafe task entry")
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return errors.New("unsafe task entry")
+		}
+		rel, err := filepath.Rel(base, p)
+		if err != nil {
+			return err
+		}
+		f, err := artifacts.OpenControlled(base, filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, 16*1024*1024+1))
+		total += int64(len(b))
+		if err != nil || len(b) > 16*1024*1024 || total > 64*1024*1024 {
+			return errors.New("task quota")
+		}
+		entries = append(entries, map[string]any{"path": filepath.ToSlash(rel), "size": len(b), "sha256": domain.SHA256(b)})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i]["path"].(string) < entries[j]["path"].(string) })
+	raw, _ := domain.CanonicalJSON(entries)
+	if domain.SHA256(raw) != c.BaselineSHA256 {
+		return errors.New("prepared task hash mismatch")
+	}
+	return nil
+}
+
+func (s *Service) Grade(ctx context.Context, id string, after string, limit int) (GradeView, error) {
+	var out GradeView
+	id, err := normalizeID(id)
+	if err != nil {
+		return out, err
+	}
+	if limit < 1 || limit > 100 {
+		return out, problem(422, "invalid_input", "invalid score limit")
+	}
+	// Cursor includes the grade ID so it cannot silently be reused across grades.
+	cursor := ""
+	if after != "" {
+		parts := strings.Split(after, "/")
+		if len(parts) != 2 || parts[0] != id || !domain.ValidID(parts[1]) {
+			return out, problem(400, "invalid_cursor", "cursor does not match grade")
+		}
+		cursor = parts[1]
+	}
+	tx, err := store.BeginRead(ctx, s.Pool)
+	if err != nil {
+		return out, translate(err)
+	}
+	defer tx.Rollback(context.Background())
+	st := store.New(tx)
+	g, err := st.Grade(ctx, id)
+	if err != nil {
+		return out, translate(err)
+	}
+	out = GradeView{ID: g.ID, AttemptID: g.AttemptID, EvaluatorID: g.EvaluatorRevisionID, InputSHA256: g.InputSHA256, Trigger: g.Trigger, ParentID: g.ParentID, RetryOf: g.RetryOf, State: g.State, ErrorCategory: g.ErrorCategory}
+	owner := domain.Owner{Kind: "grade", ID: g.ID}
+	if g.Trigger == "initial" {
+		owner = domain.Owner{Kind: "attempt", ID: g.AttemptID}
+	}
+	err = tx.QueryRow(ctx, `SELECT resources_stopped_at IS NOT NULL FROM execution_sessions WHERE owner_kind=$1 AND owner_id=$2`, owner.Kind, owner.ID).Scan(&out.ResourcesStopped)
+	if err != nil {
+		return out, translate(err)
+	}
+	out.Scores, err = st.Scores(ctx, id, cursor, limit+1)
+	if err != nil {
+		return out, translate(err)
+	}
+	if len(out.Scores) > limit {
+		out.HasMoreScores = true
+		out.Scores = out.Scores[:limit]
+		out.NextScoreCursor = id + "/" + out.Scores[limit-1].ID
+	}
+	return out, nil
+}
+
+func (s *Service) GradeEvaluators(ctx context.Context) ([]domain.EvaluatorRevision, error) {
+	out, err := store.New(s.Pool).Evaluators(ctx)
+	return out, translate(err)
+}
+
+func (s *Service) prepareInitialGrade(ctx context.Context, e runner.ExecutionV2, r runner.ResultV2) (runner.ResultV2, error) {
+	ev, err := store.New(s.Pool).Evaluator(ctx, e.Run.EvaluatorRevisionID)
+	if err != nil {
+		return r, err
+	}
+	for _, a := range r.ArtifactManifest {
+		if a.Role != "verifier_record" {
+			continue
+		}
+		root, err := traceingest.OwnerRoot(s.DataRoot, e.Attempt.DeploymentID, a.Owner)
+		if err != nil {
+			return r, err
+		}
+		f, err := artifacts.OpenPublished(root, a)
+		if err != nil {
+			return r, err
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, domain.MaxProtocolBytes+1))
+		f.Close()
+		if err != nil {
+			return r, err
+		}
+		v, err := evaluation.ImportVerifier(e.Run, ev, raw, a)
+		if err != nil {
+			v = runner.EvaluationV2{GradeRunID: e.Run.InitialGradeID, State: domain.Failed, Error: &runner.ProtocolErrorV2{Category: "verifier_error", Stage: "verifying", Message: "verifier report validation failed"}, Scores: []domain.Score{}}
+		}
+		r.InitialEvaluation = v
+		return runner.SealResultV2(r, e.Run)
+	}
+	return r, nil
+}
+func (s *Service) automaticRule(ctx context.Context, e runner.ExecutionV2) (*runner.RunV2, error) {
+	var id *string
+	err := s.Pool.QueryRow(ctx, `SELECT trace_revision_id::text FROM trace_collections WHERE attempt_id=$1`, e.Attempt.ID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && id == nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ev := evaluation.Rules(e.Run.ExecutorImage)
+	run, err := s.buildGrade(ctx, e, GradeInput{Mode: "trace_rule", EvaluatorID: ev.ID, TraceRevisionID: *id, ParentID: e.Run.InitialGradeID, Reason: "Initial deterministic rules"}, ev)
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+// Input validation failed before any grade creator could exist. Persist that
+// failure in the initial transaction without inventing outputs or capacity use.
+func (s *Service) failedAutomaticRule(ctx context.Context, tx pgx.Tx, e runner.ExecutionV2) error {
+	ev := evaluation.Rules(e.Run.ExecutorImage)
+	st := store.New(tx)
+	if err := st.RegisterEvaluator(ctx, ev); err != nil {
+		return err
+	}
+	id := uuid.NewString()
+	raw, _ := domain.CanonicalJSON(map[string]any{"schema": "acp.grade-input-failure/1", "attempt_id": e.Attempt.ID, "parent_grade_run_id": e.Run.InitialGradeID, "evaluator_revision_id": ev.ID, "reason": "evidence_insufficient"})
+	_, err := tx.Exec(ctx, `INSERT INTO grade_runs(id,attempt_id,evaluator_revision_id,input_manifest,input_sha256,trigger,parent_id) VALUES($1,$2,$3,$4,$5,'rule',$6)`, id, e.Attempt.ID, ev.ID, raw, domain.SHA256(raw), e.Run.InitialGradeID)
+	if err != nil {
+		return err
+	}
+	plan := []byte(`{"mode":"input_validation","resources":[]}`)
+	_, err = tx.Exec(ctx, `INSERT INTO execution_sessions(owner_kind,owner_id,attempt_id,grade_run_id,deployment_id,supervisor_name,trial_id,input_sha256,executor_image,resource_plan,resource_plan_sha256,stop_requested_at,resources_stopped_at) VALUES('grade',$1,$2,$1,$3,$4,$5,$6,$7,$8,$9,now(),now())`, id, e.Attempt.ID, s.deployment(), runner.HarborProject(s.deployment(), domain.Owner{Kind: "grade", ID: id}, "supervisor"), "trial-"+id, domain.SHA256(raw), e.Run.ExecutorImage, plan, domain.SHA256(plan))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE grade_runs SET state='failed',error_category='evidence_insufficient',finished_at=now() WHERE id=$1`, id)
+	return err
+}
+
+type GradePage struct {
+	Items      []GradeCreated `json:"items"`
+	HasMore    bool           `json:"has_more"`
+	NextCursor string         `json:"next_cursor,omitempty"`
+}
+
+func (s *Service) Grades(ctx context.Context, id, after string, limit int) (GradePage, error) {
+	out := GradePage{Items: []GradeCreated{}}
+	id, err := normalizeID(id)
+	if err != nil {
+		return out, err
+	}
+	if limit < 1 || limit > 100 {
+		return out, problem(422, "invalid_input", "invalid grade limit")
+	}
+	cursor := ""
+	if after != "" {
+		parts := strings.Split(after, "/")
+		if len(parts) != 2 || parts[0] != id || !domain.ValidID(parts[1]) {
+			return out, problem(400, "invalid_cursor", "cursor does not match attempt")
+		}
+		cursor = parts[1]
+	}
+	a, err := store.New(s.Pool).Attempt(ctx, id)
+	if err != nil {
+		return out, translate(err)
+	}
+	if a.ProtocolMajor != 2 {
+		return out, evidenceInsufficient()
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT id,attempt_id,state,input_sha256 FROM grade_runs WHERE attempt_id=$1 AND ($2='' OR id>NULLIF($2,'')::uuid) ORDER BY id LIMIT $3`, id, cursor, limit+1)
+	if err != nil {
+		return out, translate(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item GradeCreated
+		if err = rows.Scan(&item.ID, &item.AttemptID, &item.State, &item.InputSHA256); err != nil {
+			return out, translate(err)
+		}
+		out.Items = append(out.Items, item)
+	}
+	if err = rows.Err(); err != nil {
+		return out, translate(err)
+	}
+	if len(out.Items) > limit {
+		out.HasMore = true
+		out.Items = out.Items[:limit]
+		out.NextCursor = id + "/" + out.Items[limit-1].ID
+	}
+	return out, nil
+}

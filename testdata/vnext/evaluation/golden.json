@@ -1,0 +1,12 @@
+{
+  "schema": "acp.evaluation-golden/1",
+  "G06": {"outcomes": [true,true,true,true,true,false,"blocked","missing"], "valid":6,"passed":5,"blocked":1,"missing":1},
+  "G07": {"arguments": [{"x":1},{"x":2},{"x":3},{"x":4},{"x":5},{"x":"bad"},{"x":7},{"x":8}], "valid":6,"passed":5,"not_supported":1,"missing":1},
+  "G08": {"input":1000,"cached":200,"output":100},
+  "G09": {"known":["0.10","0.20"],"unknown":1,"subtotal":"0.30"},
+  "G12": {"durations":[10,null,null],"valid":1,"unknown":2},
+  "G13": {"tools":[],"coverage":"gapped","count_status":"missing"},
+  "G10": {"original_grade":"failed","corrected_pass":true,"attempts":1},
+  "G15": {"attempt":"timed_out","pass":true},
+  "G16": {"attempt":"cancelled","pass":true}
+}

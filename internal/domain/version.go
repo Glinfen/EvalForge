@@ -142,6 +142,11 @@ func requiredFields(raw []byte, t reflect.Type) error {
 			}
 			value, ok := obj[name]
 			if !ok {
+				// Explicit additive extensions may be absent in older v2 files.
+				// omitempty alone never weakens the existing wire contract.
+				if f.Tag.Get("contract") == "optional" {
+					continue
+				}
 				return fmt.Errorf("missing required field %s", name)
 			}
 			if err := requiredFields(value, f.Type); err != nil {

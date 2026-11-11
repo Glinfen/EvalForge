@@ -16,6 +16,9 @@ import (
 )
 
 func (s *Service) CollectLiveEvidence(ctx context.Context, e runner.ExecutionV2) error {
+	if e.Run.Owner.Kind == "grade" {
+		return nil
+	}
 	root, err := traceingest.OwnerRoot(s.DataRoot, e.Attempt.DeploymentID, e.Run.Owner)
 	if err != nil {
 		return err

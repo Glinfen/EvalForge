@@ -1,6 +1,8 @@
 package service
 
 import (
+	"agentcontrolplane/internal/domain"
+	"agentcontrolplane/internal/evaluation"
 	"reflect"
 	"strings"
 	"testing"
@@ -44,5 +46,34 @@ func TestExperimentNormalization(t *testing.T) {
 				t.Fatal("invalid selection accepted")
 			}
 		})
+	}
+}
+
+func TestExperimentProtocolDefaultsPreserveLegacyRequests(t *testing.T) {
+	_, input, _ := catalogFixture(t)
+	legacy, err := normalizeExperiment(ExperimentInput{PreflightInput: input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := domain.CanonicalJSON(legacy)
+	if strings.Contains(string(raw), "protocol") {
+		t.Fatal("legacy idempotency payload changed")
+	}
+	if experimentProtocol(legacy).Cohort != "autonomous" {
+		t.Fatal("missing legacy defaults")
+	}
+	for _, p := range []evaluation.Protocol{{CompletionPolicy: "other"}, {CancellationPolicy: "include"}, {Cohort: "other"}, {ComparisonVariables: []string{"budget"}}, {ComparisonVariables: []string{"agent", "agent"}}} {
+		in := legacy
+		in.Protocol = &p
+		if _, err = normalizeExperiment(in); err == nil {
+			t.Fatal("invalid protocol", p)
+		}
+	}
+	p := evaluation.Protocol{CompletionPolicy: "normal_completion_required", Cohort: "assisted", ComparisonVariables: []string{"model", "agent"}}
+	in := legacy
+	in.Protocol = &p
+	out, err := normalizeExperiment(in)
+	if err != nil || out.Protocol.ComparisonVariables[0] != "agent" || p.ComparisonVariables[0] != "model" {
+		t.Fatal("protocol normalization", out, err)
 	}
 }

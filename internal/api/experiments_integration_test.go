@@ -35,7 +35,7 @@ func (p fixtureReadiness) HasCredential(string) bool { return p.credentials }
 func (fixtureReadiness) CheckResources(context.Context, []string) (string, []string) {
 	return "ready", []string{}
 }
-func newExperimentEnv(t *testing.T) *experimentEnv {
+func newExperimentEnv(t *testing.T, configure ...func(*domain.CatalogRegistration)) *experimentEnv {
 	t.Helper()
 	pool, ctx := testutil.Database(t)
 	if err := platform.Migrate(ctx, pool); err != nil {
@@ -57,6 +57,9 @@ func newExperimentEnv(t *testing.T) *experimentEnv {
 	secondProfile := c.Profiles[0]
 	secondProfile.Name = "fixture-second"
 	c.Profiles = append(c.Profiles, secondProfile)
+	for _, fn := range configure {
+		fn(&c)
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

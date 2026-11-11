@@ -33,9 +33,12 @@ func (s *Store) ExecutionV2(ctx context.Context, a domain.Attempt) (runner.Execu
 // Docker request is issued; retrying this never extends either timestamp.
 func (s *Store) FixLaunchV2(ctx context.Context, e runner.ExecutionV2) error {
 	_, err := s.db.Exec(ctx, `WITH launch_clock AS MATERIALIZED (SELECT clock_timestamp() AS started_at)
- UPDATE execution_sessions SET launch_requested_at=COALESCE(launch_requested_at,launch_clock.started_at),deadline=COALESCE(deadline,launch_clock.started_at+$2::bigint*interval '1 millisecond') FROM launch_clock WHERE owner_kind='attempt' AND owner_id=$1 AND stop_requested_at IS NULL`, e.Attempt.ID, e.Run.Snapshot.Config.Budget.HardMS)
+ UPDATE execution_sessions SET launch_requested_at=COALESCE(launch_requested_at,launch_clock.started_at),deadline=COALESCE(deadline,launch_clock.started_at+$2::bigint*interval '1 millisecond') FROM launch_clock WHERE owner_kind=$3 AND owner_id=$1 AND stop_requested_at IS NULL`, e.Run.Owner.ID, e.Run.HardMS(), e.Run.Owner.Kind)
 	if err != nil {
 		return err
+	}
+	if e.Run.Owner.Kind == "grade" {
+		return nil
 	}
 	// Materialize one wall-clock value after the lock wait, so neither queued
 	// time nor time waiting for another controller consumes execution budget.
@@ -43,7 +46,10 @@ func (s *Store) FixLaunchV2(ctx context.Context, e runner.ExecutionV2) error {
 	return err
 }
 func (s *Store) SealExecutionV2(ctx context.Context, id string) error {
-	_, err := s.db.Exec(ctx, `UPDATE execution_sessions SET stop_requested_at=COALESCE(stop_requested_at,now()) WHERE owner_kind='attempt' AND owner_id=$1`, id)
+	return s.SealOwnerV2(ctx, domain.Owner{Kind: "attempt", ID: id})
+}
+func (s *Store) SealOwnerV2(ctx context.Context, owner domain.Owner) error {
+	_, err := s.db.Exec(ctx, `UPDATE execution_sessions SET stop_requested_at=COALESCE(stop_requested_at,now()) WHERE owner_kind=$2 AND owner_id=$1`, owner.ID, owner.Kind)
 	return err
 }
 func (s *Store) ObserveExecutionV2(ctx context.Context, e runner.ExecutionV2, o runner.ObservationV2) error {
@@ -69,6 +75,9 @@ func (s *Store) ObserveExecutionV2(ctx context.Context, e runner.ExecutionV2, o 
 // transaction. Only the complete ControlStop scan can settle missing resources;
 // a partial inspection, unknown RPC or failed daemon query cannot do so.
 func (s *Store) ConfirmStoppedV2(ctx context.Context, id string, o runner.ObservationV2) error {
+	return s.ConfirmOwnerStoppedV2(ctx, domain.Owner{Kind: "attempt", ID: id}, o)
+}
+func (s *Store) ConfirmOwnerStoppedV2(ctx context.Context, owner domain.Owner, o runner.ObservationV2) error {
 	if o.State != "stopped" || len(o.Unresolved) != 0 {
 		return errors.New("incomplete resource stop proof")
 	}
@@ -81,12 +90,12 @@ func (s *Store) ConfirmStoppedV2(ctx context.Context, id string, o runner.Observ
 	// created row left over is now absent from the sealed owner's complete scan.
 	// Retain its immutable ID/history and record stop; removal stays post-commit.
 	_, err := s.db.Exec(ctx, `UPDATE execution_resources SET state='stopped'
- WHERE owner_kind='attempt' AND owner_id=$1 AND state='created' AND validated_at IS NOT NULL
- AND EXISTS(SELECT 1 FROM execution_sessions WHERE owner_kind='attempt' AND owner_id=$1 AND stop_requested_at IS NOT NULL)`, id)
+ WHERE owner_kind=$2 AND owner_id=$1 AND state='created' AND validated_at IS NOT NULL
+ AND EXISTS(SELECT 1 FROM execution_sessions WHERE owner_kind=$2 AND owner_id=$1 AND stop_requested_at IS NOT NULL)`, owner.ID, owner.Kind)
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE execution_sessions SET resources_stopped_at=COALESCE(resources_stopped_at,now()) WHERE owner_kind='attempt' AND owner_id=$1 AND stop_requested_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM execution_resources WHERE owner_kind='attempt' AND owner_id=$1 AND state NOT IN ('stopped','removed'))`, id)
+	tag, err := s.db.Exec(ctx, `UPDATE execution_sessions SET resources_stopped_at=COALESCE(resources_stopped_at,now()) WHERE owner_kind=$2 AND owner_id=$1 AND stop_requested_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM execution_resources WHERE owner_kind=$2 AND owner_id=$1 AND state NOT IN ('stopped','removed'))`, owner.ID, owner.Kind)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = errors.New("resources not confirmed stopped")
 	}
@@ -108,7 +117,11 @@ func (s *Store) FinishExecutionV2(ctx context.Context, e runner.ExecutionV2, res
 	}
 	// Preserve actual agent/verifier facts when the cancellation wins the row
 	// lock. The business state may be cancelled while a completed grade survives.
-	_, err := s.db.Exec(ctx, `UPDATE grade_runs SET state=$2,error_category=$3,finished_at=now() WHERE id=$1 AND state IN ('queued','running','cleanup_required')`, e.Run.InitialGradeID, result.InitialEvaluation.State, gradeCategory(result))
+	g, err := s.LockGrade(ctx, e.Run.InitialGradeID)
+	if err != nil {
+		return err
+	}
+	_, err = s.PublishGrade(ctx, g, result.InitialEvaluation)
 	if err != nil {
 		return err
 	}
@@ -127,7 +140,7 @@ func gradeCategory(r runner.ResultV2) *string {
 
 func (s *Store) AdmissionOwners(ctx context.Context, deployment string) ([]string, error) {
 	rows, err := s.db.Query(ctx, `SELECT 'attempt:'||a.id::text FROM attempts a LEFT JOIN execution_sessions s ON s.owner_kind='attempt' AND s.owner_id=a.id WHERE a.deployment_id=$1 AND (a.state IN ('running','cancelling','cleanup_required') OR a.launch_requested_at IS NOT NULL AND a.state='queued' OR s.launch_requested_at IS NOT NULL AND s.resources_stopped_at IS NULL)
- UNION SELECT 'grade:'||owner_id::text FROM execution_sessions WHERE deployment_id=$1 AND owner_kind='grade' AND resources_stopped_at IS NULL AND launch_requested_at IS NOT NULL`, deployment)
+ UNION SELECT 'grade:'||s.owner_id::text FROM execution_sessions s JOIN grade_runs g ON g.id=s.owner_id WHERE s.deployment_id=$1 AND s.owner_kind='grade' AND (g.state IN ('running','cleanup_required') OR s.resources_stopped_at IS NULL AND s.launch_requested_at IS NOT NULL)`, deployment)
 	if err != nil {
 		return nil, err
 	}

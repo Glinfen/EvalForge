@@ -27,9 +27,12 @@ def inputs(root):
     launch = parse_launch((root / "input" / "launch.json").read_bytes(), run)
     if importlib.metadata.version("harbor") != HARBOR_VERSION or run.required_versions.harbor != HARBOR_VERSION:
         raise ValueError("unsupported Harbor version")
+    if run.owner.kind == "grade" and run.grading and run.grading["mode"] == "trace_rule":
+        return run, launch
     if manifest(root / "input" / "task") != read_json(root / "input" / "task-manifest.json"):
         raise ValueError("task content changed")
-    if digest(manifest(root / "input" / "task")) != run.snapshot.case.baseline_sha256:
+    baseline = run.grading["evaluator"]["config"]["baseline_sha256"] if run.owner.kind == "grade" else run.snapshot.case.baseline_sha256
+    if digest(manifest(root / "input" / "task")) != baseline:
         raise ValueError("task fingerprint changed")
     return run, launch
 
@@ -39,6 +42,10 @@ async def trial_once(root):
     from harbor.trial.trial import Trial
 
     run, launch = inputs(root)
+    if run.owner.kind == "grade":
+        from acp_executor.grade import grade_once
+        return await grade_once(root, run)
+    preparing_at = time.monotonic_ns()
     if (run.snapshot.source_kind == "fake" and (run.snapshot.config.agent_kind != "fake"
             or run.required_versions.agent != "fixture-1" or run.required_versions.adapter != "acp-fixture-1")):
         raise ValueError("agent adapter is not registered")
@@ -57,22 +64,33 @@ async def trial_once(root):
     config.agent.override_timeout_sec = run.snapshot.config.budget.agent_ms / 1000
     config.verifier.override_timeout_sec = run.snapshot.config.budget.verifier_ms / 1000
     trial = await Trial.create(config)
+    from acp_executor.grade import attach_measurements, bundle_trial, verifier_record
+    measured = attach_measurements(trial, preparing_at)
     if run.snapshot.source_kind == "real":
         from acp_executor.catalog import attach_workspace_capture
         attach_workspace_capture(trial, read_json(root / "input" / "task" / "acp-task.json"))
     result = await trial.run()
     native = result.model_dump(mode="json")
     atomic_json(shared / "trial-result.json", {"trial": native, "sha256": digest(native)})
+    atomic_json(shared / "verifier-record.json", verifier_record(result, run.snapshot.case.verifier_revision, measured,
+        report_path=trial.paths.verifier_dir / "result.json" if (root / "input/task/acp-task.json").exists() else None))
+    try:
+        bundle_trial(trial.paths.trial_dir, root / "input/task", shared / "replay.zip", os.environ.get(run.snapshot.config.credential_ref, ""))
+    except (OSError, ValueError, KeyError, TypeError):
+        # An unusable replay bundle never invalidates an independently complete
+        # verifier result, nor becomes a substitute empty workspace.
+        (shared / "replay.zip").unlink(missing_ok=True)
     failure = result.exception_info
     from harbor.models.trial.error_policy import FailureCause
     verifier_failed = failure is not None and failure.policy.cause == FailureCause.VERIFIER_FAILED
     agent_timed_out = failure is not None and failure.exception_type == "AgentTimeoutError"
-    approval = failure is not None and failure.exception_type == "ApprovalRequired"
-    error = None if failure is None or verifier_failed else {"category": "timeout" if agent_timed_out else "approval_required" if approval else "agent_error", "stage": "agent",
+    # ApprovalRequired is an agent failure in protocol v2. Keep the native
+    # reason without introducing an unsupported cross-language category.
+    error = None if failure is None or verifier_failed else {"category": "timeout" if agent_timed_out else "agent_error", "stage": "agent",
         "native_type": failure.exception_type, "message": "Harbor trial reported an error"}
     execution = result.agent_execution
     duration = max(0, int((execution.finished_at - execution.started_at).total_seconds() * 1000)) if execution and execution.started_at and execution.finished_at else 0
-    # Verifier facts remain separate. Detailed score/evidence import is TASK-09.
+    # Go publishes verifier evidence and scores after physical stop confirmation.
     verifier_error = None if result.verifier_result is not None and not verifier_failed else {
         "category": "verifier_error", "stage": "verifying", "native_type": "MissingVerifierResult",
         "message": "Harbor verifier result unavailable"}

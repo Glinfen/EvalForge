@@ -36,7 +36,7 @@ type executionEnvV2 struct {
 	catalog domain.CatalogRegistration
 }
 
-func newExecutionEnvV2(t *testing.T) *executionEnvV2 {
+func newExecutionEnvV2(t *testing.T, configure ...func(*domain.CatalogRegistration)) *executionEnvV2 {
 	t.Helper()
 	base := testutil.New(t)
 	s, ctx := base.Service, base.Context
@@ -51,6 +51,9 @@ func newExecutionEnvV2(t *testing.T) *executionEnvV2 {
 	catalog.Profiles[0].Config.Budget.AgentMS = 30000
 	catalog.Profiles[0].Config.Budget.VerifierMS = 30000
 	catalog.Profiles[0].Config.Budget.HardMS = 120000
+	for _, fn := range configure {
+		fn(&catalog)
+	}
 	env := &executionEnvV2{s: s, ctx: ctx, catalog: catalog}
 	env.register(t)
 	if err = s.RefreshReadiness(ctx, executionReadinessV2{}); err != nil {

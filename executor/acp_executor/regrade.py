@@ -16,6 +16,17 @@ class EvidenceInsufficient(ValueError):
     pass
 
 
+def replay_identity(task):
+    """Production compatibility excludes verifier bytes, but binds its inputs."""
+    from acp_executor.control import manifest
+    cfg = tomllib.loads((task / "task.toml").read_text("utf-8"))
+    if cfg.get("steps") or cfg.get("verifier", {}).get("environment_mode") != "separate" or not cfg.get("artifacts"):
+        raise ValueError("single-step separate verifier with declared artifacts required")
+    return digest({"instruction": hashlib.sha256((task / "instruction.md").read_bytes()).hexdigest(),
+                   "environment": cfg["environment"], "environment_files": manifest(task / "environment"),
+                   "artifacts": cfg["artifacts"], "schema_version": cfg["schema_version"]})
+
+
 def _identity(task: Path) -> dict:
     from acp_executor.supervisor import file_manifest
     config = tomllib.loads((task / "task.toml").read_text("utf-8"))

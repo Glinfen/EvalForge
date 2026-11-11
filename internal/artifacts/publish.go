@@ -190,24 +190,34 @@ type limitedFile struct {
 func (f *limitedFile) Close() error { return f.file.Close() }
 func OpenPublished(ownerRoot string, a domain.ArtifactV2) (Download, error) {
 	var out Download
-	if !a.Valid() || a.State != "published" || a.Path != "published/"+a.ID {
-		return out, ErrUnsafe
-	}
-	f, err := OpenControlled(ownerRoot, a.Path)
+	f, err := OpenPublishedFile(ownerRoot, a)
 	if err != nil {
 		return out, err
 	}
-	if err = verify(f, a.Size, a.SHA256); err != nil {
-		f.Close()
-		return out, err
-	}
-	// Hash check and HTTP stream share this descriptor. A pathname replacement
-	// after this point cannot substitute a different inode in the response.
 	contentType := "application/octet-stream"
-	if domain.OneOf(a.Role, "atif", "trace_manifest", "workspace_manifest") {
+	if domain.OneOf(a.Role, "atif", "trace_manifest", "workspace_manifest", "verifier_record") {
 		contentType = "application/json"
 	}
 	return Download{ReadCloser: &limitedFile{io.LimitReader(f, a.Size).(*io.LimitedReader), f}, Size: a.Size, SHA256: a.SHA256, Name: a.ID, ContentType: contentType}, nil
+}
+
+// OpenPublishedFile retains the descriptor verified by size/hash for bounded
+// archive/schema readers that require random access. Caller must close it.
+func OpenPublishedFile(ownerRoot string, a domain.ArtifactV2) (*os.File, error) {
+	if !a.Valid() || a.State != "published" || a.Path != "published/"+a.ID {
+		return nil, ErrUnsafe
+	}
+	f, err := OpenControlled(ownerRoot, a.Path)
+	if err != nil {
+		return nil, err
+	}
+	if err = verify(f, a.Size, a.SHA256); err != nil {
+		f.Close()
+		return nil, err
+	}
+	// Hash check and HTTP stream share this descriptor. A pathname replacement
+	// after this point cannot substitute a different inode in the response.
+	return f, nil
 }
 
 // WriteRecoverySnapshot seals a small controller-produced partial manifest. It

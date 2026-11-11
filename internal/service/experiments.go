@@ -2,6 +2,7 @@ package service
 
 import (
 	"agentcontrolplane/internal/domain"
+	"agentcontrolplane/internal/evaluation"
 	"agentcontrolplane/internal/queue"
 	"agentcontrolplane/internal/runner"
 	"agentcontrolplane/internal/store"
@@ -19,8 +20,9 @@ import (
 
 type ExperimentInput struct {
 	PreflightInput
-	Name        string `json:"name,omitempty" maxLength:"120"`
-	RepeatCount int    `json:"repeat_count,omitempty" default:"1" minimum:"1" maximum:"1"`
+	Protocol    *evaluation.Protocol `json:"protocol,omitempty"`
+	Name        string               `json:"name,omitempty" maxLength:"120"`
+	RepeatCount int                  `json:"repeat_count,omitempty" default:"1" minimum:"1" maximum:"1"`
 }
 type ExperimentCreated struct {
 	ExperimentID string `json:"experiment_id" format:"uuid"`
@@ -39,12 +41,34 @@ type SampleCreated struct {
 }
 type SampleCreatedResponse = AcceptedResponse[SampleCreated]
 type EvaluationPlan struct {
+	Protocol      evaluation.Protocol       `json:"protocol"`
 	SchemaVersion string                    `json:"schema_version"`
 	Evaluators    []domain.PlannedEvaluator `json:"evaluators"`
 }
 
+func experimentProtocol(in ExperimentInput) evaluation.Protocol {
+	if in.Protocol == nil {
+		return (evaluation.Protocol{}).Defaults()
+	}
+	return in.Protocol.Defaults()
+}
+
 func normalizeExperiment(in ExperimentInput) (ExperimentInput, error) {
 	var err error
+	protocol := experimentProtocol(in)
+	if !domain.OneOf(protocol.CompletionPolicy, "artifact_verification", "normal_completion_required") || protocol.CancellationPolicy != "exclude_user_cancelled" || !domain.OneOf(protocol.Cohort, "autonomous", "assisted") || len(protocol.ComparisonVariables) > 2 {
+		return in, problem(422, "invalid_input", "invalid evaluation protocol")
+	}
+	protocol.ComparisonVariables = append([]string{}, protocol.ComparisonVariables...)
+	sort.Strings(protocol.ComparisonVariables)
+	for i, v := range protocol.ComparisonVariables {
+		if !domain.OneOf(v, "agent", "model") || i > 0 && v == protocol.ComparisonVariables[i-1] {
+			return in, problem(422, "invalid_input", "invalid comparison variables")
+		}
+	}
+	if in.Protocol != nil {
+		in.Protocol = &protocol
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
 		in.Name = "未命名评测"
@@ -134,7 +158,7 @@ func (s *Service) CreateExperiment(ctx context.Context, key string, input Experi
 		if err != nil {
 			return ExperimentCreated{}, err
 		}
-		evaluators := EvaluationPlan{SchemaVersion: domain.ProtocolV2, Evaluators: []domain.PlannedEvaluator{}}
+		evaluators := EvaluationPlan{Protocol: experimentProtocol(input), SchemaVersion: domain.ProtocolV2, Evaluators: []domain.PlannedEvaluator{}}
 		byCase := map[string]string{}
 		for _, caseID := range input.CaseIDs {
 			for _, d := range data.datasets {

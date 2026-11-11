@@ -50,5 +50,8 @@ func NewWorkerClient(pool *pgxpool.Pool, executor Executor, concurrency int, dep
 	if v2, ok := executor.(ExecutorV2); ok {
 		river.AddWorker(c.Workers, &ExecuteAttemptV2Worker{Executor: v2})
 	}
+	if grader, ok := executor.(Grader); ok {
+		river.AddWorker(c.Workers, &GradeWorker{Grader: grader})
+	}
 	return river.NewClient(riverpgxv5.New(pool), c)
 }

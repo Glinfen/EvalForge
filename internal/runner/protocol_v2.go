@@ -21,6 +21,26 @@ type RunV2 struct {
 	InitialGradeID      string               `json:"initial_grade_id"`
 	EvaluatorRevisionID string               `json:"evaluator_revision_id"`
 	Evidence            []domain.EvidenceRef `json:"evidence"`
+	Grading             *GradeInputV2        `json:"grading,omitempty" contract:"optional"`
+}
+
+// GradeInputV2 is selected before queue insertion, never from mutable live files.
+type GradeInputV2 struct {
+	Mode      string                   `json:"mode"`
+	Evaluator domain.EvaluatorRevision `json:"evaluator"`
+	ParentID  string                   `json:"parent_grade_run_id"`
+	Reason    string                   `json:"reason"`
+	Trace     *domain.TraceRevision    `json:"trace"`
+	Nodes     []domain.TraceNode       `json:"nodes"`
+	Artifacts []domain.ArtifactV2      `json:"artifacts"`
+	Facts     json.RawMessage          `json:"facts"`
+}
+
+func (r RunV2) HardMS() int64 {
+	if r.Grading != nil {
+		return r.Grading.Evaluator.TimeoutMS
+	}
+	return r.Snapshot.Config.Budget.HardMS
 }
 
 func (r RunV2) Validate() error {
@@ -32,6 +52,25 @@ func (r RunV2) Validate() error {
 	}
 	if err := r.Snapshot.Validate(); err != nil {
 		return err
+	}
+	if g := r.Grading; g != nil {
+		if g.Evaluator.TimeoutMS <= 0 || g.Evaluator.TimeoutMS > 300000 {
+			return fmt.Errorf("invalid grade timeout")
+		}
+		if r.Owner.Kind != "grade" || !domain.OneOf(g.Mode, "trace_rule", "verifier_replay") || g.Evaluator.ID != r.EvaluatorRevisionID || g.Evaluator.Network || g.Evaluator.UsesModel || !domain.ValidID(g.ParentID) || g.Reason == "" {
+			return fmt.Errorf("invalid frozen grade input")
+		}
+		if len(g.Artifacts) != len(r.Evidence) || len(g.Artifacts) == 0 {
+			return fmt.Errorf("grade artifact set mismatch")
+		}
+		for i, a := range g.Artifacts {
+			if !a.Valid() || a.State != "published" || a.Owner != (domain.Owner{Kind: "attempt", ID: r.AttemptID}) || r.Evidence[i].ID != a.ID || r.Evidence[i].SHA256 != a.SHA256 {
+				return fmt.Errorf("invalid grade artifact")
+			}
+		}
+		if g.Mode == "trace_rule" && (g.Trace == nil || g.Trace.AttemptID != r.AttemptID) {
+			return fmt.Errorf("grade trace required")
+		}
 	}
 	if r.ExecutorImage != r.Snapshot.Config.ExecutorImage || r.RequiredVersions != r.Snapshot.Config.Versions {
 		return fmt.Errorf("executor version mismatch")
@@ -64,7 +103,7 @@ type LaunchV2 struct {
 
 func (l LaunchV2) Validate(r RunV2) error {
 	duration := l.Deadline.Sub(l.StartedAt)
-	if l.ProtocolVersion != domain.ProtocolV2 || l.Owner != r.Owner || l.InputSHA256 != r.InputSHA256 || l.StartedAt.IsZero() || duration.Milliseconds() != r.Snapshot.Config.Budget.HardMS || duration%time.Millisecond != 0 || !l.Deadline.After(l.StartedAt) {
+	if l.ProtocolVersion != domain.ProtocolV2 || l.Owner != r.Owner || l.InputSHA256 != r.InputSHA256 || l.StartedAt.IsZero() || duration.Milliseconds() != r.HardMS() || duration%time.Millisecond != 0 || !l.Deadline.After(l.StartedAt) {
 		return fmt.Errorf("invalid fixed launch deadline")
 	}
 	return nil

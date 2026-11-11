@@ -312,7 +312,7 @@ python3 scripts/prepare_harbor_tasks.py install --prepared build/<新构建版�
 
 ## vNext TASK-08：轨迹与发布证据
 
-当前 schema 为 **10**，部署前运行 `migrate`，并用当前源码重新构建 API、worker 和 executor。生命周期事件写入独立平台 spool；Codex/PatchLoop 的原生证据目前在 trial 结束后采集，明确标记 `native_delivery=terminal`。原生时间缺失时保留 null，不以采集时间代替模型时间。
+该阶段 schema 为 **10**，部署前运行 `migrate`，并用当前源码重新构建 API、worker 和 executor。生命周期事件写入独立平台 spool；Codex/PatchLoop 的原生证据目前在 trial 结束后采集，明确标记 `native_delivery=terminal`。原生时间缺失时保留 null，不以采集时间代替模型时间。
 
 worker 统一调用 `store.AppendTraceBatch`：每批不超过 50 条或 256 KiB，单条内联不超过 16 KiB；大内容引用脱敏原生产物。同一 attempt 的事件、连续 ingest_seq 和来源 offset 在短事务内提交，同 key 同 hash 重传不增加新事件数，冲突拒绝。半行等待补齐，缺口、断尾、文件替换和新 epoch 单独记录；数据库失败保留 spool。
 
@@ -332,6 +332,90 @@ schema 10 同事务保存入库前的规范化事件字节，防止 JSONB 改写
 | `GET /api/v2/trace-revisions/{id}/nodes` | 按 `kind`、`step`、`errors` 筛选，cursor 绑定 revision 和筛选条件，最多 500 条。 |
 | `GET /api/v2/artifacts/{id}` | 只读取 published 副本；缺失或校验失败返回明确错误。 |
 
-v1 的四文件下载白名单保持原语义。共享指标记录已提交的新事件、重复与冲突、spool 字节、事务/查询耗时及发布失败。采集测试不调用模型，不生成正式 score；评分仍由 TASK-09 实现。
+v1 的四文件下载白名单保持原语义。共享指标记录已提交的新事件、重复与冲突、spool 字节、事务/查询耗时及发布失败。采集测试不调用模型，不生成正式 score；独立评分见下文。
 
 无模型服务器验收入口为 `scripts/verify_trace.py`，只接受独立 `/data/agent-control-plane/vnext-task08-*` 目录。传入固定 `--image`、新 `--evidence` 和只读 `--module-cache`；支持按 Python 文件、Go 用例、Docker 场景选择受改动影响的检查。实际轮次与证据见忽略的 `docs/vnext/DELIVERY_LOG.md`。
+
+## vNext TASK-09：不可变评分与独立复评
+
+评分工作使用 schema **11**，当前升级版本见下文的 assessment 功能。升级评分功能须运行 `migrate` 并重新构建 API、worker、executor；需要新能力的 profile 应登记新的固定镜像 revision。首次 trial 的 verifier 报告在执行终结事务中导入预分配的 grade，随后同事务入队独立规则评分；重复投递复用原工作和分数。agent 正常完成与 verifier 失败分别记录，超时或取消后的有效验证事实也保留。
+
+| v2 鉴权接口 | 作用 |
+| --- | --- |
+| `GET /api/v2/evaluators` | 查询管理员登记的不可变 evaluator。 |
+| `POST /api/v2/attempts/{id}/grade-runs` | 使用 `Idempotency-Key` 创建独立评分，成功返回 202。 |
+| `GET /api/v2/attempts/{id}/grade-runs?limit=50` | 查询评分历史，游标绑定 attempt，最多 100 条。 |
+| `GET /api/v2/grade-runs/{id}?limit=50` | 查询状态、parent/retry_of、资源停止证明和分数；分数游标绑定 grade，最多 100 条。 |
+
+创建请求选择 `mode`（`trace_rule` 或 `verifier_replay`）、`evaluator_revision_id`、终态的 `parent_grade_run_id`、`reason` 和 `retry`；规则评分还需 `trace_revision_id`。同幂等键同请求返回同 grade，改变请求返回冲突；新键创建新历史记录，`retry=true` 只允许以失败 grade 为父记录。原 attempt、score、trace revision 不被改写。
+
+规则评分固定 ATIF/partial revision、已发布产物、稳定节点和测量事实。`acp-rules-2` 输出工具调用/执行/schema、分阶段耗时、token、已知费用及覆盖情况；JSON Schema 只使用登记的 Draft 7/2020-12 离线定义，不解析外部引用。未登记工具 schema 返回 `not_supported`；不完整参数返回 `missing`；进程错误不会变成有效 false。货币使用十进制字符串，父子轨迹与请求累计快照不会重复计费，缺失 token、费用或时间边界保持 null。每个 score 都保存 metric/producer revision、typed value、五态 status、reason 和证据引用。规则输入最多 500 个索引节点及 1 MiB，超限明确拒绝，不截断后评分。
+
+2026-11-11 用量修复采用 `acp-atif-2-harbor-0.25.0`：Codex 的原生 ATIF 和 rollout 转换入口均绑定 `token_usage_record.response_id` 去重后的用量；PatchLoop 将 report 中的用量完整性、未知调用和重试计数写入轨迹。规则不把可见成功步骤的小计当作完整 token 总量。轨迹截断或存在未知重试时，可归属的 `cost.known_usd/known_units` 仍保留，`unknown_units=null`、`coverage_state=unknown`。固定样例和定向检查见 [交付记录](docs/vnext/DELIVERY_LOG.md)。
+
+同日第二轮修复将转换器升至 `acp-atif-3-harbor-0.25.0`，规则仍为 `acp-rules-2`。原生日志对象形状错误或 adapter 的属性访问错误只使轨迹标为 `gapped`，已完成的 verifier 证据继续发布；PatchLoop `ApprovalRequired` 使用协议已有的 `agent_error`，原生异常类型保留，执行状态为 failed。
+
+此修复无新迁移，当前 schema 仍为 13。部署时先等待旧执行和评分终结、资源清理完成，再同步重建 API、worker、executor，并为后续执行登记新镜像/profile revision。任务准备脚本与打包端共用回放格式常量；应在新目录重新物化并登记新的题集/verifier revision，不覆盖旧登记。旧 trace、score 和 assessment 不会自动改写；离线重新转换追加 revision。当前规则复评要求 evaluator 镜像等于原 attempt 固定的 executor 镜像，因此旧镜像上的 attempt 不能直接套用新规则；历史回填不在本次修复范围。本轮仅完成本地无模型验证，尚未重新构建、部署或验收服务器镜像。
+
+verifier 复评使用 Harbor `RegradeTrial` 和 `NopAgent`，从 `replay_bundle` 恢复原产物实际字节。新包采用 `acp.replay/2`，另存完整目录清单，保留普通目录产物下的空子目录；Go 入队校验和 Python 恢复端同时校验目录路径、父目录、文件冲突及配额。旧 `acp.replay/1` 只兼容文件产物和明确标记 empty 的目录；普通目录产物因无法证明完整目录结构而拒绝复评。请求入队前还校验内容 hash、产物清单、源结果 schema 和固定题目基线；缺证据返回 `422 evidence_insufficient`。登记新的 verifier revision 时保留环境、指令和产物契约，修正 verifier 文件；`prepare_harbor_tasks.py catalog` 输出绑定源目录、基线和 replay identity 的配置。旧目录登记保持不可变；旧协议 v1 或缺完整产物的历史执行不能凭 metadata 复评。
+
+`grade_v2` 与 execute 共享 deployment 的 admission，使用独立 grade owner、不可撤销的 launch intent 和 evaluator 固定 deadline。评分没有 provider 凭据，verifier 使用内部网络；恢复只接管同一工作。watchdog 先停止子资源，Go 再确认 supervisor 与所有已登记资源停止，才能终结并释放容量。维护/备份前也应等待 grade 终态及资源清理。状态/错误、评分耗时和已提交分数数量写入共享指标，重复导入不增加分数计数。
+
+无模型验收入口为 `scripts/verify_grades.py`，仅在独立 `/data/agent-control-plane/vnext-task09-*` 目录执行。传入固定 `--image`、新 `--evidence` 和只读 `--module-cache`，用 `--stages python|go|docker` 分别验证规则、PostgreSQL/River 与 Docker。容器用例检查复评不再调用 agent、提交失败后同工作恢复，以及强杀评分进程后的独立清理和显式重试；不调用真实模型。
+
+## vNext assessment 与配置比较
+
+assessment 从 schema **12** 引入；先运行 `migrate`，再更新 API 和 worker。assessment 保存计划成员、所选尝试、每项指标的 grade、完整分数与证据引用、费用快照、统计版本和 cutoff。规范化 manifest 原始字节与 SHA-256 一同保存，查询返回封存的报告，不重新选择最新尝试或重算历史。此变更无需更新 executor 镜像。
+
+| 接口 | 行为 |
+| --- | --- |
+| `POST /api/v2/assessments` | 使用 `Idempotency-Key` 创建报告，返回 202、ID、详情 URL 和 manifest hash。 |
+| `GET /api/v2/assessments/{id}` | 返回固定报告、逐样本分桶、按 profile 汇总与两配置比较。 |
+| `GET /api/v2/experiments/{id}/assessment-preview` | 返回默认选择的动态视图，`provisional=true`，不保存报告或更改执行。 |
+
+最小创建请求为 `{"experiment_id":"<uuid>","partial":false}`。默认选择 ordinal 1 的 attempt、初始 verifier grade 和首个自动规则 grade。正式封存要求所有选中的执行及评分已终结并确认资源停止；未满足时返回 `409 assessment_pending`。`partial=true` 可保存当时的状态、缺失原因和已知费用，即使引用的工作后来完成，旧响应也不改变。证据不存在可明确保存为 missing；已经创建但仍运行的工作不能当成 missing 绕过封存检查。
+
+`selections` 可按 `sample_id` 指定 `attempt_id` 和 `reason`，或通过 `metrics` 指定 `{metric,grade_run_id,reason}`。报告保留默认 ID 与替换原因，不接受其他样本的尝试或其他尝试的 grade。两配置可用 `baseline_profile_id` 指定基线，省略时使用实验中排序后的首个 profile。版本 1 的聚合支持最多 100 个样本、10,000 项操作；单样本最多 1,000 次尝试、每次最多 1,000 个 grade、每个 grade 最多 20,000 条分数，超限明确拒绝。
+
+创建实验时可提供 `protocol`：`completion_policy` 默认为 `artifact_verification`，也可预设 `normal_completion_required`；`cohort` 默认为 `autonomous`，辅助模式须预设 `assisted`；取消策略固定为 `exclude_user_cancelled`。`comparison_variables` 只允许 `agent` 和 `model`，并随实验封存。旧请求与旧实验沿用默认协议。人工介入声明使用 `selections[].interventions`，包含 `kind`（`manual_code_change`、`manual_approval`、`resume`）、原因和绑定所选 attempt 的 artifact/input_manifest 证据；来源标为 `human_declaration`。保存报告时同时追加不可修改的介入事实，后续视图继续读取，不把声明误称为自动检测。
+
+`acp-aggregate-1` 按 pending、intervened、cancelled、完成条件、有效 verifier true/false、已确认错误、unscored 的顺序分桶。返回计划通过率、有效评分通过率、判分覆盖率及各自分子/分母；空分母为 null，pending 时最终计划通过率为 null，临时比例另列。超时后的有效通过事实在默认协议下可计入通过，取消与人工介入仍优先排除。API 返回逐样本 outcome，页面无需自行实现另一套统计规则。
+
+比较按 case revision/repeat 配对，repeat 仍固定为 1。数据、环境、预算、权限、协议、评分版本/来源或选择规则不兼容时只并列展示原因，不输出提升/退化结论；agent/model 仅在预先声明后允许不同。缺评分的配对记为 unpaired。耗时和费用差异只使用双方可比较的观测并返回覆盖率，零基线的相对变化为 null。耗时提供所有结果及分组的有效数、缺失数、min/max/p50/p95，分位数按线性插值计算。
+
+美元以十进制字符串和 `big.Rat` 精确加总；非终止小数的均值/相对变化保留 12 位小数。报告同时保存所选尝试和整个实验截至 cutoff 的所有尝试费用，补跑、失败和复评不会消失；各 profile 汇总也保留对应范围。确定性验证、模型 judge、分析费用分别列出，目前没有计算资源计价数据时明确为 unknown。不同 grade 的金额与覆盖信息不能拼成完整费用。来源 fake/real 随实验固定；未知调用数的 `unknown_units=null`，不会假设为零。`operation_in_progress` 表明其他尝试/评分仍运行，费用只表示截止时已知小计。
+
+固定样例见 `testdata/vnext/evaluation/assessments.json`。无模型服务器验收入口 `scripts/verify_assessments.py --evidence <新目录> --module-cache <只读模块缓存>` 只接受 `/data/agent-control-plane/vnext-task10-*` 独立目录；运行 Go 构建、PostgreSQL 18、目标 race 测试及 v1 比较回归，按所有权标签清理本次容器和内部网络。
+
+## vNext 失败案例
+
+当前 schema 为 **13**。迁移后重启 API/worker，无需更新 executor 镜像。失败案例把人工分类与原始尝试、固定轨迹节点、评分和 assessment 关联，标注不会改变评分、执行结果或报告，也不会自动生成回归集或黄金答案。
+
+| 接口 | 行为 |
+| --- | --- |
+| `POST /api/v2/bad-cases` | 保存来源和首个标注版本，返回 202、`id`、`revision_id` 和指向该版本的 URL。 |
+| `GET /api/v2/bad-cases` | 按 `status`、`category`、`experiment_id`、`sample_id`、`source_kind` 筛选，按更新时间倒序分页。 |
+| `GET /api/v2/bad-cases/{id}` | 查看当前版本；提供 `revision_id` 查询参数可回看指定历史版本。 |
+| `PATCH /api/v2/bad-cases/{id}` | 携带 `expected_revision_id` 和至少一个标注字段，原子追加新版本。 |
+| `GET /api/v2/bad-cases/{id}/revisions` | 返回标注历史及父版本 ID，按创建时间倒序分页。 |
+| `GET /api/v2/bad-cases/{id}/export` | 下载 JSON，可用 `revision_id` 固定导出的版本。 |
+
+所有接口沿用 Bearer 鉴权；POST/PATCH 必须有 `Idempotency-Key`。相同 key 和相同内容重试返回原成功响应；内容不同返回 409。PATCH 以当前 revision UUID 作乐观版本号；过期版本返回 `409 revision_conflict`。修改仅限 `status`、`category`、`notes`，来源和证据引用保持不变。历史记录不可更新或删除。
+
+创建至少提供 `attempt_id` 和 `category`，可指定 `assessment_id`、`trace_revision_id`、`node_key`、`score_id`、`evidence`、`notes`。默认 `status=open`。状态为 `open`（待分析）、`triaged`（已确认）、`resolved`（已解决）；分类为 `environment_integration`、`agent_behavior`、`tool`、`verifier`、`observation_missing`、`unknown`。备注最多 4,000 字符，证据最多 20 条；列表和历史默认每页 20 条，最多 100 条，cursor 不可跨筛选或案例复用。
+
+```json
+{
+  "attempt_id": "<attempt UUID>",
+  "trace_revision_id": "<trace revision UUID>",
+  "node_key": "<node SHA-256>",
+  "category": "tool",
+  "notes": "工具参数需要进一步核对"
+}
+```
+
+步骤级评分会自动固定其原始 trace/node，显式选择冲突节点返回 422。assessment 与评分同时指定时，评分必须实际存在于该封存报告；partial 报告之后才产生的分数不能补挂进去。未指定其他证据的案例保留尝试的冻结输入 hash。备注写入前脱敏 token、凭据引用和宿主路径；导出只含安全字段、ID、hash 和鉴权 API 链接，不复制原始消息、任意证据 pointer、私有输入或运行目录。详情和导出校验发布产物的文件、大小与 hash；缺失、隔离或校验失败显示 `unavailable` 并保留原引用，不回退到原始日志。`evidence_checked_at` / `exported_at` 表示本次可用性检查时间。
+
+旧格式案例显示 `legacy=true`；未保存的历史状态为 `unknown`，不使用当前状态补写历史。旧的非结构化备注不输出，不能验证的旧引用显示 unavailable；不符合当前来源约束的旧记录仍可读取，但追加修订返回 422，需要以明确来源另存案例。
+
+无模型服务器验收入口为 `scripts/verify_bad_cases.py --evidence <新目录> --module-cache <只读模块缓存>`，只接受 `/data/agent-control-plane/vnext-task11-*` 独立目录。它使用固定样例、隔离 PostgreSQL 18、Go race 和迁移/v1 兼容检查，并清理本次创建的容器与内部网络。

@@ -259,6 +259,7 @@ class Run(StrictModel):
     initial_grade_id: str
     evaluator_revision_id: str
     evidence: list[Evidence]
+    grading: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def validate_run(self):
@@ -271,7 +272,17 @@ class Run(StrictModel):
             _require(e.id not in evidence_hashes or evidence_hashes[e.id] == e.sha256, "conflicting input artifact hashes")
             evidence_hashes[e.id] = e.sha256
         _require(self.executor_image == self.snapshot.config.executor_image and self.required_versions == self.snapshot.config.versions, "version mismatch")
-        _require(run_hash(canonical_json(self.model_dump())) == self.input_sha256, "run input hash mismatch")
+        wire = self.model_dump()
+        if self.grading is None:
+            wire.pop("grading")
+        else:
+            g = self.grading
+            _require(self.owner.kind == "grade" and g.get("mode") in {"trace_rule", "verifier_replay"}, "invalid grade entry")
+            _require(g["evaluator"]["id"] == self.evaluator_revision_id and not g["evaluator"]["network"] and not g["evaluator"]["uses_model"], "unsupported evaluator")
+            _require(type(g["evaluator"]["timeout_ms"]) is int and 0<g["evaluator"]["timeout_ms"]<=300000, "invalid grade deadline")
+            _require(_id(g["parent_grade_run_id"]) and g["reason"], "grade provenance required")
+            _require([(a["artifact_id"],a["sha256"]) for a in g["artifacts"]] == [(e.id,e.sha256) for e in self.evidence], "grade artifact set mismatch")
+        _require(run_hash(canonical_json(wire)) == self.input_sha256, "run input hash mismatch")
         return self
 
 
@@ -467,7 +478,8 @@ class Launch(StrictModel):
 
     def validate_run(self, run: Run):
         start, end = _utc(self.started_at), _utc(self.deadline)
-        _require(self.owner == run.owner and self.input_sha256 == run.input_sha256 and end-start == run.snapshot.config.budget.hard_ms * 1_000_000, "fixed deadline mismatch")
+        hard_ms = run.grading["evaluator"]["timeout_ms"] if run.grading else run.snapshot.config.budget.hard_ms
+        _require(self.owner == run.owner and self.input_sha256 == run.input_sha256 and end-start == hard_ms * 1_000_000, "fixed deadline mismatch")
         return self
 
 

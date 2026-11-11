@@ -41,12 +41,15 @@ type harborEnv struct {
 }
 
 func harborTestEnv(t *testing.T, point string, hardMS ...int64) *harborEnv {
+	return harborTestEnvWithTask(t, point, "../../testdata/harbor/lifecycle", nil, hardMS...)
+}
+func harborTestEnvWithTask(t *testing.T, point, source string, configure func(string, *domain.CatalogRegistration), hardMS ...int64) *harborEnv {
 	t.Helper()
 	if os.Getenv("ACP_HARBOR_TESTS") != "1" {
 		t.Skip("requires isolated Harbor Docker verification")
 	}
 	base := os.Getenv("ACP_HARBOR_EVIDENCE_ROOT")
-	if !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task06-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task08-") {
+	if !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task06-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task08-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task09-") {
 		t.Fatal("dedicated server evidence root required")
 	}
 	root, err := os.MkdirTemp(base, "owner-")
@@ -83,8 +86,11 @@ func harborTestEnv(t *testing.T, point string, hardMS ...int64) *harborEnv {
 		t.Fatal(err)
 	}
 	task := filepath.Join(root, "tasks", c.Datasets[0].SourceSHA256, c.Datasets[0].Manifest.Tasks[0].TaskPath)
-	if err = os.CopyFS(task, os.DirFS("../../testdata/harbor/lifecycle")); err != nil {
+	if err = os.CopyFS(task, os.DirFS(source)); err != nil {
 		t.Fatal(err)
+	}
+	if configure != nil {
+		configure(task, &c)
 	}
 	files := []map[string]any{}
 	err = filepath.WalkDir(task, func(path string, d fs.DirEntry, err error) error {

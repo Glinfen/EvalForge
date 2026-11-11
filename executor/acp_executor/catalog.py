@@ -89,6 +89,20 @@ def configure_real(config, run, task_path, bindings=None):
     return config
 
 
+def configure_replay(config, run, task_path):
+    """Reuse only the registered verifier environment policy, without bindings."""
+    validate_versions(run)
+    recipe = read_json(task_path / "acp-task.json")
+    if recipe["workspace"] != "/workspace/repo":
+        raise ValueError("unregistered task workspace")
+    c = run.snapshot.config
+    config.environment.kwargs["acp_policy"] = {
+        "network": False, "workspace": recipe["workspace"], "agent_kind": c.agent_kind,
+        "agent_version": c.versions.agent, "patchloop_source": PATCHLOOP_SOURCE,
+    }
+    return config
+
+
 def attach_workspace_capture(trial, recipe):
     from harbor.trial.hooks import TrialEvent
     from acp_executor.agents.patchloop import runtime_command

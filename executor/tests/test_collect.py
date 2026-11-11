@@ -7,9 +7,11 @@ import pytest
 from harbor.models.trajectories import Trajectory
 
 from acp_executor.collect import collect, reconvert
+from acp_executor.agent_contracts import codex_trajectory, jsonl
 from acp_executor.evidence import event
 from acp_executor.normalize import normalize
 from acp_executor.protocol import Run
+from acp_executor.rules import evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,6 +31,141 @@ def native_result(agent, raw):
     (agent / "events.jsonl").write_text(json.dumps({"version": "1.0", "type": "result", "data": raw}) + "\n", encoding="utf-8")
 
 
+@pytest.mark.parametrize("kind,name,data", [
+    ("patchloop", "events.jsonl", b'[]\n'),
+    ("patchloop", "events.jsonl", b'{"type":"result","data":null}\n'),
+    ("patchloop", "events.jsonl", b'{"type":"result","data":{"activity":[null]}}\n'),
+    ("codex", "rollout.jsonl", b'{"type":"event_msg","payload":null}\n'),
+    ("codex", "rollout.jsonl", b'{"type":"token_usage_record","payload":null}\n'),
+    ("codex", "rollout.jsonl", b'{"type":"session_meta","payload":[]}\n'),
+])
+def test_malformed_native_shape_keeps_verifier_and_closed_collection(tmp_path, kind, name, data):
+    run, agent = setup_run(tmp_path, kind)
+    (agent / name).write_bytes(data)
+    verifier = {"schema": "acp.verifier/1", "verifier_revision": run.snapshot.case.verifier_revision,
+        "contract": "binary_reward_v1", "state": "succeeded", "passed": True,
+        "rewards": {"reward": 1}, "measurements": {}, "error_category": None}
+    (tmp_path / "shared/verifier-record.json").write_text(json.dumps(verifier), encoding="utf-8")
+    manifest = collect(tmp_path, run)
+    assert manifest["coverage"] == "gapped"
+    assert "conversion_failed" in manifest["reasons"]
+    artifact = next(a for a in manifest["artifacts"] if a["artifact"]["role"] == "verifier_record")
+    assert json.loads((tmp_path / artifact["source_path"]).read_bytes()) == verifier
+    assert (agent / name).read_bytes() == data
+    assert collect(tmp_path, run) == manifest
+
+
+def collected_scores(root, manifest):
+    artifact = next(a for a in manifest["artifacts"] if a["artifact"]["role"] == "atif")
+    trajectory = json.loads((root / artifact["source_path"]).read_bytes())
+    scores = evaluate(trajectory, coverage=manifest["coverage"], facts={})
+    return trajectory, {s["metric_key"]: s for s in scores}
+
+
+@pytest.mark.parametrize("native_atif", [False, True], ids=["rollout-only", "native-atif-and-rollout"])
+def test_codex_collection_binds_unique_native_usage_before_grading(tmp_path, native_atif):
+    run, agent = setup_run(tmp_path, "codex")
+    events = [json.loads(line) for line in (ROOT / "testdata/vnext/codex/success.jsonl").read_bytes().splitlines()]
+    if native_atif:
+        # Harbor's native ATIF carries the steps and unscoped cumulative totals.
+        (agent / "trajectory.json").write_text(codex_trajectory(events).model_dump_json(), encoding="utf-8")
+    record = next(e for e in events if e["type"] == "token_usage_record")
+    events.insert(events.index(record), copy.deepcopy(record))
+    native = agent / "rollout.jsonl"
+    native.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+    original = native.read_bytes()
+    manifest = collect(tmp_path, run)
+    trajectory, scores = collected_scores(tmp_path, manifest)
+    assert manifest["coverage"] == "complete"
+    assert trajectory["extra"]["native_response_ids"] == ["resp_fixture"]
+    assert trajectory["extra"]["usage_complete"] is True
+    for key, expected in (("input_tokens", 120), ("output_tokens", 7), ("cached_input_tokens", 20)):
+        assert (scores["usage." + key]["status"], scores["usage." + key]["value"]) == ("valid", expected)
+    assert scores["cost.known_usd"]["value"] is None
+    assert native.read_bytes() == original
+
+
+@pytest.mark.parametrize("fault", ["missing-usage", "truncated", "unfinished-turn", "missing-rollout"])
+def test_codex_collection_never_fills_unknown_usage_from_native_atif(tmp_path, fault):
+    run, agent = setup_run(tmp_path, "codex")
+    events = [json.loads(line) for line in (ROOT / "testdata/vnext/codex/success.jsonl").read_bytes().splitlines()]
+    (agent / "trajectory.json").write_text(codex_trajectory(events).model_dump_json(), encoding="utf-8")
+    if fault == "missing-usage":
+        events = [e for e in events if e["type"] != "token_usage_record"]
+    if fault == "unfinished-turn":
+        events.append({"type": "event_msg", "payload": {"type": "task_started"}})
+    if fault != "missing-rollout":
+        data = "".join(json.dumps(e) + "\n" for e in events)
+        (agent / "rollout.jsonl").write_text(data + ('{"broken":' if fault == "truncated" else ""), encoding="utf-8")
+    manifest = collect(tmp_path, run)
+    trajectory, scores = collected_scores(tmp_path, manifest)
+    assert trajectory["extra"]["usage_complete"] is False
+    assert not trajectory.get("final_metrics")
+    assert all(scores["usage." + key]["status"] == "missing" for key in ("input_tokens", "output_tokens", "cached_input_tokens"))
+    if fault in {"truncated", "unfinished-turn"}:
+        assert manifest["coverage"] == "gapped"
+
+
+def test_codex_collection_keeps_production_quota_when_reusing_probe_parser(tmp_path):
+    run, agent = setup_run(tmp_path, "codex")
+    # An unconverted native diagnostic must not reduce the existing 64 MiB
+    # collection quota to the probe parser's 16 MiB fixture limit.
+    diagnostic = json.dumps({"type": "diagnostic", "payload": "x" * (16 * 1024 * 1024)}) + "\n"
+    native = agent / "rollout.jsonl"
+    native.write_bytes(diagnostic.encode() + (ROOT / "testdata/vnext/codex/success.jsonl").read_bytes())
+    with pytest.raises(ValueError, match="limit"):
+        jsonl(native)
+    manifest = collect(tmp_path, run)
+    _, scores = collected_scores(tmp_path, manifest)
+    assert manifest["coverage"] == "complete"
+    assert (scores["usage.input_tokens"]["status"], scores["usage.input_tokens"]["value"]) == ("valid", 120)
+
+
+@pytest.mark.parametrize("fault", ["conflicting-response", "session-mismatch", "total-mismatch"])
+def test_codex_collection_rejects_conflicting_native_accounting(tmp_path, fault):
+    run, agent = setup_run(tmp_path, "codex")
+    events = [json.loads(line) for line in (ROOT / "testdata/vnext/codex/success.jsonl").read_bytes().splitlines()]
+    native_atif = codex_trajectory(events).to_json_dict()
+    if fault == "conflicting-response":
+        record = copy.deepcopy(next(e for e in events if e["type"] == "token_usage_record"))
+        record["payload"]["usage"]["input_tokens"] += 1
+        events.append(record)
+    elif fault == "session-mismatch":
+        native_atif["session_id"] = "another-session"
+    else:
+        native_atif["final_metrics"]["total_prompt_tokens"] += 1
+    (agent / "trajectory.json").write_text(json.dumps(native_atif), encoding="utf-8")
+    (agent / "rollout.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+    manifest = collect(tmp_path, run)
+    assert manifest["coverage"] == "gapped" and "conversion_failed" in manifest["reasons"]
+    assert not any(a["artifact"]["role"] == "atif" for a in manifest["artifacts"])
+
+
+@pytest.mark.parametrize("unknown_field", ["model_usage_exact", "unknown_model_usage_calls", "unknown_usage_attempts"])
+def test_patchloop_collection_preserves_incomplete_usage_and_known_cost(tmp_path, unknown_field):
+    run, agent = setup_run(tmp_path)
+    raw = json.loads((ROOT / "testdata/vnext/patchloop/success.json").read_bytes())
+    raw["report"][unknown_field] = False if unknown_field == "model_usage_exact" else 1
+    # Give every visible physical request a known cost so the missing attempt,
+    # not another unavailable price, is what prevents complete cost coverage.
+    for event in raw["activity"]:
+        if event["type"] == "model.completed":
+            event["data"]["usage"].update(cost_status="reported", cost_usd="0.10")
+    native_result(agent, raw)
+    manifest = collect(tmp_path, run)
+    trajectory, scores = collected_scores(tmp_path, manifest)
+    assert manifest["coverage"] == "complete"
+    assert trajectory["extra"]["usage_complete"] is False
+    for field in ("unknown_model_usage_calls", "unknown_usage_attempts"):
+        assert trajectory["extra"][field] == raw["report"][field]
+    assert all(scores["usage." + key]["status"] == "missing" for key in ("input_tokens", "output_tokens", "cached_input_tokens"))
+    assert (scores["cost.known_usd"]["status"], scores["cost.known_usd"]["value"]) == ("valid", "1.30")
+    assert scores["cost.known_units"]["value"] == 13
+    assert scores["cost.unknown_units"]["status"] == "missing"
+    assert scores["cost.unknown_units"]["value"] is None
+    assert scores["cost.coverage_state"]["value"] == "unknown"
+
+
 def test_closed_collection_redacts_native_and_large_inline_refs(tmp_path, monkeypatch):
     run, agent = setup_run(tmp_path)
     raw = json.loads((ROOT / "testdata/vnext/patchloop/success.json").read_bytes())
@@ -40,6 +177,10 @@ def test_closed_collection_redacts_native_and_large_inline_refs(tmp_path, monkey
     assert first == collect(tmp_path, run)
     assert first["native_delivery"] == "terminal"
     assert first["coverage"] == "complete"
+    trajectory, scores = collected_scores(tmp_path, first)
+    assert trajectory["extra"]["usage_complete"] is True
+    assert (scores["usage.input_tokens"]["status"], scores["usage.input_tokens"]["value"]) == ("valid", 147697)
+    assert (scores["usage.output_tokens"]["status"], scores["usage.output_tokens"]["value"]) == ("valid", 1005)
     for item in first["artifacts"]:
         data = (tmp_path / item["source_path"]).read_bytes()
         assert b"selected-secret-value" not in data

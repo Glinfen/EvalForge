@@ -117,6 +117,17 @@ func (s *Service) GuardExecutionV2(ctx context.Context, e runner.ExecutionV2, ac
 	}()
 	load := func() (runner.ExecutionV2, bool, error) {
 		st := store.New(tx)
+		if e.Run.Owner.Kind == "grade" {
+			g, err := st.LockGrade(ctx, e.Run.Owner.ID)
+			if err != nil {
+				return e, false, err
+			}
+			current, err := st.GradeExecution(ctx, g)
+			if err == nil && current.Attempt.DeploymentID != s.deployment() {
+				err = errors.New("control deployment mismatch")
+			}
+			return current, current.Sealed, err
+		}
 		a, err := st.LockAttempt(ctx, e.Attempt.ID)
 		if err != nil {
 			return e, false, err
@@ -136,11 +147,11 @@ func (s *Service) GuardExecutionV2(ctx context.Context, e runner.ExecutionV2, ac
 		}
 		switch action {
 		case runner.ControlLaunch, runner.ControlStart:
-			if sealed || current.Attempt.State != domain.Running || current.Attempt.CancelRequestedAt != nil || current.Launch != nil && !time.Now().Before(current.Launch.Deadline) {
+			if sealed || current.WorkState() != domain.Running || current.CancelRequested() || current.Launch != nil && !time.Now().Before(current.Launch.Deadline) {
 				return runner.ErrLaunchDenied
 			}
 		case runner.ControlRemove:
-			if !current.Attempt.State.Terminal() {
+			if !current.WorkState().Terminal() {
 				return errors.New("resource removal requires business commit")
 			}
 		case runner.ControlStop, runner.ControlRecover:
@@ -152,7 +163,7 @@ func (s *Service) GuardExecutionV2(ctx context.Context, e runner.ExecutionV2, ac
 	if err = validate(); err != nil {
 		return err
 	}
-	if action == runner.ControlLaunch || action == runner.ControlStart {
+	if current.Run.Owner.Kind == "attempt" && (action == runner.ControlLaunch || action == runner.ControlStart) {
 		if err = s.checkExecutionPreflight(ctx, store.New(tx), current.Attempt.TaskID); err != nil {
 			return err
 		}
@@ -166,7 +177,7 @@ func (s *Service) GuardExecutionV2(ctx context.Context, e runner.ExecutionV2, ac
 		if fresh {
 			err = st.FixLaunchV2(ctx, current)
 		} else {
-			err = st.SealExecutionV2(ctx, current.Attempt.ID)
+			err = st.SealOwnerV2(ctx, current.Run.Owner)
 		}
 		if err != nil {
 			return err
@@ -200,7 +211,7 @@ func (s *Service) GuardExecutionV2(ctx context.Context, e runner.ExecutionV2, ac
 		return err
 	}
 	if action == runner.ControlStop && o.State == "stopped" {
-		if err = st.ConfirmStoppedV2(ctx, current.Attempt.ID, o); err != nil {
+		if err = st.ConfirmOwnerStoppedV2(ctx, current.Run.Owner, o); err != nil {
 			return err
 		}
 	}
@@ -217,12 +228,32 @@ func (s *Service) FinalizeV2(ctx context.Context, e runner.ExecutionV2, result r
 	if err := result.Validate(e.Run); err != nil {
 		return err
 	}
+	if current, err := store.New(s.Pool).Attempt(ctx, e.Attempt.ID); err != nil {
+		return err
+	} else if current.State.Terminal() {
+		if current.DeploymentID != s.deployment() {
+			return errors.New("finalization deployment mismatch")
+		}
+		s.Admission.Release("attempt:" + current.ID)
+		return nil
+	}
 	// File hashing and event batches happen before the short business transaction.
 	// A failed DB commit reuses published hashes and immutable source offsets.
 	var collectErr error
 	result, collectErr = s.collectEvidence(ctx, e, result)
 	if collectErr != nil {
 		return collectErr
+	}
+	result, collectErr = s.prepareInitialGrade(ctx, e, result)
+	if collectErr != nil {
+		return collectErr
+	}
+	rule, ruleErr := s.automaticRule(ctx, e)
+	if ruleErr != nil {
+		var invalid *Error
+		if !errors.As(ruleErr, &invalid) || invalid.Status != 422 {
+			return ruleErr
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -247,6 +278,16 @@ func (s *Service) FinalizeV2(ctx context.Context, e runner.ExecutionV2, result r
 	if err = st.FinishExecutionV2(ctx, e, result); err != nil {
 		return err
 	}
+	if rule != nil {
+		if _, err = s.insertGrade(ctx, tx, *rule, "rule", false); err != nil {
+			return err
+		}
+	}
+	if ruleErr != nil {
+		if err = s.failedAutomaticRule(ctx, tx, e); err != nil {
+			return err
+		}
+	}
 	if err = complete(ctx, tx); err != nil {
 		return err
 	}
@@ -254,6 +295,15 @@ func (s *Service) FinalizeV2(ctx context.Context, e runner.ExecutionV2, result r
 		return err
 	}
 	s.Admission.Release("attempt:" + a.ID)
+	category := ""
+	if result.InitialEvaluation.Error != nil {
+		category = result.InitialEvaluation.Error.Category
+	}
+	observability.Default.Grades.WithLabelValues(string(result.InitialEvaluation.State), category).Inc()
+	observability.Default.ScoresPublished.Add(float64(len(result.InitialEvaluation.Scores)))
+	if ruleErr != nil {
+		observability.Default.Grades.WithLabelValues("failed", "evidence_insufficient").Inc()
+	}
 	s.logExecution(ctx, e, "execution finalized")
 	if err = s.Harbor.Remove(ctx, e); err != nil {
 		logReconcile(a.ID, "v2 resource removal deferred")

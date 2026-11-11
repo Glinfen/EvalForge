@@ -82,18 +82,23 @@ def prepare(request, root, owner, docker):
         return
     # A TASK-07 catalog preparation installs an immutable task tree here. No
     # arbitrary host path or script can be supplied by an API caller.
-    case = run["snapshot"]["case"]
-    task = Path(request["data_root"]) / "tasks" / run["snapshot"]["source_sha256"] / case["task_path"]
-    safe_directory(task)
-    files = manifest(task)
-    if digest(files) != case["baseline_sha256"]:
-        raise ValueError("prepared task fingerprint mismatch")
     destination = root / "input" / "task"
-    if not destination.exists():
-        shutil.copytree(task, destination)
-    if manifest(destination) != files:
-        raise ValueError("copied task fingerprint mismatch")
-    immutable(root / "input" / "task-manifest.json", files)
+    grading = run.get("grading")
+    if grading:
+        prepare_grade_evidence(request, root)
+    if not grading or grading["mode"] == "verifier_replay":
+        case = grading["evaluator"]["config"] if grading else run["snapshot"]["case"]
+        source = case["source_sha256"] if grading else run["snapshot"]["source_sha256"]
+        task = Path(request["data_root"]) / "tasks" / source / case["task_path"]
+        safe_directory(task)
+        files = manifest(task)
+        if digest(files) != case["baseline_sha256"]:
+            raise ValueError("prepared task fingerprint mismatch")
+        if not destination.exists():
+            shutil.copytree(task, destination)
+        if manifest(destination) != files:
+            raise ValueError("copied task fingerprint mismatch")
+        immutable(root / "input" / "task-manifest.json", files)
     image = docker.inspect("image", fixed_image(run["executor_image"]))
     if image is None or image["Config"].get("Volumes"):
         raise ValueError("executor image missing or declares implicit volumes")
@@ -113,6 +118,35 @@ def prepare(request, root, owner, docker):
     os.chmod(root / "shared", 0o750)
     for item in destination.rglob("*"):
         os.chmod(item, 0o755 if item.is_dir() else 0o444)
+
+
+def prepare_grade_evidence(request, root):
+    run = request["run"]
+    destination = root / "input/evidence"
+    safe_directory(destination, create=True)
+    source = Path(request["data_root"]) / request["deployment_id"] / "attempt" / run["attempt_id"]
+    safe_directory(source)
+    for artifact in run["grading"]["artifacts"]:
+        identity = str(uuid.UUID(artifact["artifact_id"]))
+        if (artifact["path"] != "published/"+identity or artifact["owner"] != {"kind":"attempt","id":run["attempt_id"]}
+                or artifact["state"] != "published" or not 0 <= artifact["size"] <= 256*1024*1024):
+            raise ValueError("invalid grade evidence binding")
+        path = source / artifact["path"]
+        safe_directory(path.parent)
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != artifact["size"]:
+            raise ValueError("grade evidence missing")
+        target = destination / identity
+        if not target.exists():
+            temporary = destination / (identity+".pending")
+            with path.open("rb") as data, temporary.open("wb") as out:
+                shutil.copyfileobj(data,out,65536)
+            os.chmod(temporary,0o444)
+            os.replace(temporary,target)
+        if target.is_symlink() or target.stat().st_size != artifact["size"]:
+            raise ValueError("grade evidence differs")
+        with target.open("rb") as data:
+            if hashlib.file_digest(data,"sha256").hexdigest() != artifact["sha256"]:
+                raise ValueError("grade evidence hash mismatch")
 
 
 def validate_plan(request, root, owner, plan):
@@ -221,7 +255,7 @@ def observe(request, root, owner, docker):
 
 def operate(request, docker=None):
     credentials = request.get("credentials", {})
-    if request["action"] == "create" and request["run"]["snapshot"]["source_kind"] == "real":
+    if request["action"] == "create" and request["run"]["owner"]["kind"] == "attempt" and request["run"]["snapshot"]["source_kind"] == "real":
         name = request["run"]["snapshot"]["config"]["credential_ref"]
         if (set(credentials) != {name} or not isinstance(credentials[name], str)
                 or not 0 < len(credentials[name]) <= 8192 or "\x00" in credentials[name]):

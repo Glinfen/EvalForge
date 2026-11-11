@@ -74,6 +74,12 @@ def collect(root: Path, run) -> dict:
             raw_total += len(data)
         return value, path
 
+    for name, role in (("verifier-record.json", "verifier_record"), ("replay.zip", "replay_bundle")):
+        path = shared / name
+        if path.exists():
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > FILE_LIMIT:
+                raise ValueError("unsafe grade evidence")
+            artifact(path.read_bytes(), role, name)
     candidates = []
     for directory in (shared / "harbor",):
         if not directory.exists():
@@ -179,7 +185,9 @@ def collect(root: Path, run) -> dict:
         # upstream converter's file selection. No native file is exposed by API.
         trajectory, coverage = normalize(run.snapshot.config.agent_kind, files)
         guards = guardrails(files)
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
+        # Adapter shape errors only invalidate conversion. Keep the bounded
+        # raw snapshot and independent verifier evidence publishable.
         trajectory, coverage = None, "gapped"
         guards = []
         reasons.append("conversion_failed")

@@ -167,6 +167,7 @@ func (s *Service) RunReconciler(ctx context.Context) {
 	defer ticker.Stop()
 	after, cleanupAfter := "", ""
 	cleanupV2After := ""
+	gradeAfter, gradeCleanupAfter := "", ""
 	for {
 		var err error
 		scan, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -186,6 +187,18 @@ func (s *Service) RunReconciler(ctx context.Context) {
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("v2 resource cleanup scan deferred")
+		}
+		scan, cancel = context.WithTimeout(ctx, 30*time.Second)
+		gradeAfter, err = s.ReconcileGrades(scan, gradeAfter)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("grade recovery scan deferred")
+		}
+		scan, cancel = context.WithTimeout(ctx, 30*time.Second)
+		gradeCleanupAfter, err = s.CleanupGrades(scan, gradeCleanupAfter)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("grade cleanup scan deferred")
 		}
 		select {
 		case <-ctx.Done():

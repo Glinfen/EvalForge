@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "executor"))
 from acp_executor.control import manifest
 from acp_executor.evidence import digest
+from acp_executor.grade import REPLAY_SCHEMA
 from acp_executor.identity import fixed_image
 
 
@@ -118,7 +119,8 @@ def materialize(template, images, output):
         (build_dir / "Dockerfile").write_text("# Prebuilt immutable image; runtime builds are forbidden.\n", encoding="utf-8")
         files = manifest(destination)
         verifier_hash = digest({"files": manifest(destination / "tests"), "image": image,
-            "runtime_sha256": hashlib.sha256((ROOT / "executor/acp_executor/task_runtime.py").read_bytes()).hexdigest()})
+            "runtime_sha256": hashlib.sha256((ROOT / "executor/acp_executor/task_runtime.py").read_bytes()).hexdigest(),
+            "reward_mapping": "binary_reward_v1", "replay_schema": REPLAY_SCHEMA})
         tasks.append({"id": case["id"], "instruction": (destination / "instruction.md").read_text("utf-8").strip(),
             "baseline_sha256": digest(files), "environment_image": image,
             "verifier_revision": "harbor-task-verifier@" + verifier_hash, "task_path": "tasks/" + case["id"]})
@@ -226,10 +228,13 @@ def catalog(prepared, profiles, proof, output):
             raise ValueError("prepared task changed")
         datasets.append(dataset)
         for case in dataset["manifest"]["tasks"]:
+            from acp_executor.regrade import replay_identity
             name, revision = case["verifier_revision"].split("@")
             evaluators.append({"id": str(uuid.uuid5(uuid.NAMESPACE_URL, name + "@" + revision)),
                 "name": name, "revision": revision, "code_sha256": revision, "image": case["environment_image"],
-                "config": {"task_path": case["task_path"], "baseline_sha256": case["baseline_sha256"]},
+                "config": {"mode":"verifier_replay", "reward_mapping":"binary_reward_v1",
+                    "source_sha256":dataset["source_sha256"], "replay_identity_sha256":replay_identity(folder / case["task_path"]),
+                    "task_path": case["task_path"], "baseline_sha256": case["baseline_sha256"]},
                 "requirements": {}, "metrics": ["task.pass"], "timeout_ms": 180000,
                 "network": False, "uses_model": False})
     registrations = []
