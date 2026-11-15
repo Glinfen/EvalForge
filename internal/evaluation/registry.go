@@ -18,17 +18,51 @@ import (
 	"github.com/google/uuid"
 )
 
-const RulesRevision = "acp-rules-2"
+const RulesRevision = "acp-rules-4"
 
 // Updated alongside the pinned Python implementation; checked again in-container.
-const RulesSHA256 = "e28a435a18e6736898569416771240480c20826f1c958a523300dabcf3d396c7"
+const RulesSHA256 = "c60b0f87ccaeecba1e1bbd96215a1eb23e5cce8cea6aa45ee3485d967ad94479"
+
+// Newest first. Each implementation can run only in its registered executor image.
+var RuleCodeHashes = []string{
+	RulesSHA256,
+	"b27dffcc02fba42191d50bcab0741113249641e2b1748373e89f3e08f7c6c430",
+	"e28a435a18e6736898569416771240480c20826f1c958a523300dabcf3d396c7",
+}
 
 var RuleMetrics = []string{"tool.call_count", "tool.observed_call_count", "tool.blocked_count", "tool.execution_success", "tool.argument_schema_valid", "latency.queue_ms", "latency.setup_ms", "latency.agent_ms", "latency.verifier_ms", "latency.end_to_end_ms", "latency.model_request_ms", "latency.ttft_ms", "usage.input_tokens", "usage.output_tokens", "usage.cached_input_tokens", "cost.known_usd", "cost.known_units", "cost.unknown_units", "cost.coverage_state"}
 
+// The pinned Codex adapter emits v1.7 and the PatchLoop projection emits v1.8.
+var ruleATIFSchemas = []string{"ATIF-v1.7", "ATIF-v1.8"}
+
 func Rules(image string) domain.EvaluatorRevision {
-	revision := RulesRevision + "-" + domain.SHA256([]byte(image))[:12]
+	requirements, _ := json.Marshal(map[string]any{"atif_versions": ruleATIFSchemas, "offline": true})
+	// An input contract change needs a new revision even for the same Python code and image.
+	revision := RulesRevision + "-" + domain.SHA256([]byte(image))[:12] + "-" + domain.SHA256(requirements)[:12]
 	metrics, _ := json.Marshal(RuleMetrics)
-	return domain.EvaluatorRevision{ID: uuid.NewSHA1(uuid.NameSpaceURL, []byte("acp/"+revision)).String(), Name: "acp-trace-rules", Revision: revision, CodeSHA256: RulesSHA256, Image: image, Config: json.RawMessage(`{"mode":"trace_rule","tool_schemas":{}}`), Requirements: json.RawMessage(`{"atif":"ATIF-v1.8","offline":true}`), Metrics: metrics, TimeoutMS: 60000}
+	return domain.EvaluatorRevision{ID: uuid.NewSHA1(uuid.NameSpaceURL, []byte("acp/"+revision)).String(), Name: "acp-trace-rules", Revision: revision, CodeSHA256: RulesSHA256, Image: image, Config: json.RawMessage(`{"mode":"trace_rule","tool_schemas":{}}`), Requirements: requirements, Metrics: metrics, TimeoutMS: 60000}
+}
+
+// SupportsRuleATIF also honors the single-version contract on historical evaluators.
+func SupportsRuleATIF(requirements json.RawMessage, schema string) bool {
+	if !domain.OneOf(schema, ruleATIFSchemas...) {
+		return false
+	}
+	var declared *struct {
+		ATIF     *string  `json:"atif"`
+		Versions []string `json:"atif_versions"`
+	}
+	if json.Unmarshal(requirements, &declared) != nil || declared == nil {
+		return false
+	}
+	if declared.Versions != nil {
+		return declared.ATIF == nil && domain.OneOf(schema, declared.Versions...)
+	}
+	if declared.ATIF != nil {
+		return *declared.ATIF == schema
+	}
+	// Custom rule revisions registered without a version used the original v1.8 gate.
+	return schema == "ATIF-v1.8"
 }
 
 type VerifierConfig struct {

@@ -9,18 +9,19 @@ COPY executor/pyproject.toml executor/uv.lock executor/
 COPY executor/acp_executor executor/acp_executor
 COPY runner/acp_runner/__init__.py runner/acp_runner/redact.py /opt/acp/shared/acp_runner/
 ENV PYTHONPATH=/opt/acp/shared
-ARG AGENT_BINDINGS=executor/agent-bindings.example.json
-COPY ${AGENT_BINDINGS} /opt/acp/agent-bindings.json
 ENV UV_PROJECT_ENVIRONMENT=/opt/acp/venv UV_PYTHON_DOWNLOADS=never
-RUN uv sync --project executor --frozen --no-dev --no-editable
+RUN --mount=type=cache,id=acp-executor-uv,target=/root/.cache/uv uv sync --project executor --frozen --no-dev --no-editable
 ENV PATH=/opt/acp/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp/acp-home LITELLM_LOCAL_MODEL_COST_MAP=True
+ARG AGENT_BINDINGS=executor/deepseek-evaluation.toml
+COPY ${AGENT_BINDINGS} /opt/acp/provider-binding.source
+RUN python -c "import json; from pathlib import Path; from acp_executor.catalog import load_provider_bindings; Path('/opt/acp/agent-bindings.json').write_text(json.dumps(load_provider_bindings(Path('/opt/acp/provider-binding.source')), sort_keys=True), encoding='utf-8')"
 USER 10001:10001
 ENTRYPOINT ["python", "-m", "acp_executor.supervisor"]
 
 # An explicit test target, never used as the supervisor image.
 FROM executor AS verification
 USER root
-RUN uv sync --project executor --frozen --no-editable
+RUN --mount=type=cache,id=acp-executor-uv,target=/root/.cache/uv uv sync --project executor --frozen --no-editable
 COPY --from=gotools /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:/opt/acp/venv/bin:$PATH GOTOOLCHAIN=local
 

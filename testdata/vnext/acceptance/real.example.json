@@ -1,0 +1,91 @@
+{
+  "run_id": "example-four-cells",
+  "max_attempts": 4,
+  "concurrency": 1,
+  "hard_ms": 300000,
+  "stop_known_usd": "1.00",
+  "stop_on_unknown_cost": true,
+  "quota_owner": "none",
+  "cells": [
+    {
+      "agent": "codex",
+      "origin": "http://127.0.0.1:18140",
+      "manifest": {
+        "schema_version": "2.0",
+        "deployment_id": "acceptance-example-0-0",
+        "dataset_version_id": "00000000-0000-4000-8000-000000000010",
+        "manifest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "profiles": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "config_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        ],
+        "case_ids": [
+          "calculator-division"
+        ]
+      },
+      "replay_evaluator_id": null
+    },
+    {
+      "agent": "patchloop",
+      "origin": "http://127.0.0.1:18141",
+      "manifest": {
+        "schema_version": "2.0",
+        "deployment_id": "acceptance-example-0-1",
+        "dataset_version_id": "00000000-0000-4000-8000-000000000010",
+        "manifest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "profiles": [
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "config_sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          }
+        ],
+        "case_ids": [
+          "calculator-division"
+        ]
+      },
+      "replay_evaluator_id": null
+    },
+    {
+      "agent": "codex",
+      "origin": "http://127.0.0.1:18142",
+      "manifest": {
+        "schema_version": "2.0",
+        "deployment_id": "acceptance-example-1-0",
+        "dataset_version_id": "00000000-0000-4000-8000-000000000011",
+        "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "profiles": [
+          {
+            "id": "00000000-0000-4000-8000-000000000020",
+            "config_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        ],
+        "case_ids": [
+          "open-jarvis__OpenJarvis-465"
+        ]
+      },
+      "replay_evaluator_id": "00000000-0000-4000-8000-000000000030"
+    },
+    {
+      "agent": "patchloop",
+      "origin": "http://127.0.0.1:18143",
+      "manifest": {
+        "schema_version": "2.0",
+        "deployment_id": "acceptance-example-1-1",
+        "dataset_version_id": "00000000-0000-4000-8000-000000000011",
+        "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "profiles": [
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "config_sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+          }
+        ],
+        "case_ids": [
+          "open-jarvis__OpenJarvis-465"
+        ]
+      },
+      "replay_evaluator_id": "00000000-0000-4000-8000-000000000030"
+    }
+  ]
+}

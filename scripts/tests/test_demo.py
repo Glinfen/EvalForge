@@ -32,6 +32,16 @@ class ClientBoundaryTests(unittest.TestCase):
                 client.catalog("real")
             self.assertEqual(client.catalog("real", allow_real=True)[1]["id"], "profile")
 
+    def test_http_problem_code_available_without_echoing_details(self):
+        client = Client(token="test-only")
+        payload = json.dumps({"code": "evidence_insufficient", "detail": "private detail"}).encode()
+        failure = urllib.error.HTTPError(client.base, 422, "rejected", {}, io.BytesIO(payload))
+        with patch.object(client.opener, "open", side_effect=failure):
+            with self.assertRaises(APIError) as caught:
+                client.request("POST", "/api/v2/attempts/a/grade-runs")
+        self.assertEqual((caught.exception.status, caught.exception.code), (422, "evidence_insufficient"))
+        self.assertEqual(str(caught.exception), "HTTP 422: request rejected")
+
     def test_reject_url_credentials_and_query(self):
         for url in ("http://token@localhost", "http://localhost?token=x", "file:///etc/passwd"):
             with self.assertRaises(APIError):

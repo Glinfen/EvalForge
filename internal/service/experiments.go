@@ -153,6 +153,9 @@ func (s *Service) CreateExperiment(ctx context.Context, key string, input Experi
 		return ExperimentCreatedResponse{}, err
 	}
 	return idempotent(s, ctx, "POST /api/v2/experiments@"+s.deployment(), key, input, func(tx pgx.Tx) (ExperimentCreated, error) {
+		if s.V2SubmissionsDisabled {
+			return ExperimentCreated{}, problem(503, "submissions_disabled", "v2 submissions are disabled; history remains readable")
+		}
 		st := store.New(tx)
 		data, sourceKind, err := s.checkSubmission(ctx, st, input.PreflightInput)
 		if err != nil {
@@ -246,6 +249,9 @@ func (s *Service) RetrySample(ctx context.Context, id, key string) (SampleCreate
 		return SampleCreatedResponse{}, err
 	}
 	return idempotent(s, ctx, "POST /api/v2/samples/"+id+"/attempts@"+s.deployment(), key, struct{}{}, func(tx pgx.Tx) (SampleCreated, error) {
+		if s.V2SubmissionsDisabled {
+			return SampleCreated{}, problem(503, "submissions_disabled", "v2 submissions are disabled; history remains readable")
+		}
 		st := store.New(tx)
 		if err := st.LockTask(ctx, id); err != nil {
 			return SampleCreated{}, err

@@ -4,6 +4,10 @@ set -eu
 root=$(pwd -P)
 case "$root" in /data/agent-control-plane/task-08-09-*|/data/agent-control-plane/ci-*) ;; *) printf '%s\n' 'use an isolated Linux server/CI directory under /data/agent-control-plane' >&2; exit 2 ;; esac
 mode=${1:-all}
+if [ "$mode" = vnext ]; then
+  shift
+  exec python3 scripts/verify_vnext.py "$@"
+fi
 case "$mode" in all|go|docker|recovery|python) ;; *) exit 2 ;; esac
 network=${ACP_TEST_DOCKER_NETWORK:?set the owned test network}
 image=${ACP_TEST_RUNNER_IMAGE:?set a fixed runner image ID}

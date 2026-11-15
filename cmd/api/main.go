@@ -3,6 +3,7 @@ package main
 import (
 	"agentcontrolplane/internal/api"
 	"agentcontrolplane/internal/config"
+	"agentcontrolplane/internal/observability"
 	"agentcontrolplane/internal/platform"
 	"agentcontrolplane/internal/queue"
 	"agentcontrolplane/internal/service"
@@ -43,10 +44,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	backend := &service.Service{Pool: pool, Queue: client, RealRunsEnabled: c.RealRunsEnabled, DeploymentID: c.DeploymentID, DataRoot: c.DataRoot}
-	backend.AcceptanceMode = c.AcceptanceMode
-	backend.AcceptanceManifest = c.AcceptanceManifest
-	backend.AcceptanceManifestSHA256 = c.AcceptanceManifestSHA256
+	backend := service.New(c, pool)
+	backend.Queue = client
 	app, err := api.NewServer(c.APIToken, backend, func(ctx context.Context) error {
 		if err := pool.Ping(ctx); err != nil {
 			return err
@@ -57,6 +56,16 @@ func run() error {
 		return err
 	}
 	server := &http.Server{Addr: c.ListenAddr, Handler: app.Handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	webRoot := os.Getenv("ACP_WEB_ROOT")
+	if webRoot == "" {
+		webRoot = "/opt/acp/web"
+	}
+	server.Handler = api.WithWeb(server.Handler, webRoot)
+	stopMetrics, err := observability.Start(ctx, c.MetricsAddr, c.APIToken, observability.Default)
+	if err != nil {
+		return err
+	}
+	defer stopMetrics()
 	errors := make(chan error, 1)
 	go func() { errors <- server.ListenAndServe() }()
 	slog.Info("API listening", "address", c.ListenAddr)

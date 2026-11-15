@@ -395,7 +395,7 @@ func (s *Service) badCaseSource(ctx context.Context, st *store.Store, r domain.B
 		if r.TraceRevisionID == nil {
 			return v, nil, problem(422, "source_mismatch", "node has no trace")
 		}
-		n, err := st.BadCaseNode(ctx, *r.TraceRevisionID, *r.NodeKey)
+		n, err := st.TraceNode(ctx, *r.TraceRevisionID, *r.NodeKey)
 		if err != nil {
 			return v, nil, err
 		}

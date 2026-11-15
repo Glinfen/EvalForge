@@ -16,7 +16,10 @@ TERMINAL = {"succeeded", "failed", "cancelled", "timed_out"}
 
 
 class APIError(RuntimeError):
-    pass
+    def __init__(self, message, *, status=None, code=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -53,7 +56,18 @@ class Client:
                 if len(payload) > 16 * 1024 * 1024:
                     raise APIError("API response exceeds the client limit")
         except urllib.error.HTTPError as error:
-            raise APIError(f"HTTP {error.code}: request rejected") from None
+            # Keep the stable application code for callers. Never log the
+            # response body, which can include server-echoed input.
+            code = None
+            with error:
+                try:
+                    payload = error.read(8193)
+                    problem = json.loads(payload) if len(payload) <= 8192 else None
+                    if isinstance(problem, dict) and isinstance(problem.get("code"), str):
+                        code = problem["code"]
+                except (ValueError, OSError):
+                    pass
+            raise APIError(f"HTTP {error.code}: request rejected", status=error.code, code=code) from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise APIError("API connection failed") from None
         if raw:

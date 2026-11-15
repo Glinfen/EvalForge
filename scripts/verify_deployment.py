@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
 import time
 import uuid
@@ -150,6 +151,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", action="store_true", help="retain only for an in-session Swagger UI check; then --cleanup")
     parser.add_argument("--cleanup", action="store_true")
+    parser.add_argument("--api-image", default="acp-api:mvp")
+    parser.add_argument("--worker-image", default="acp-worker:mvp")
+    parser.add_argument("--runner-image", default="acp-runner:mvp")
     args = parser.parse_args()
     if ROOT.parent != Path("/data/agent-control-plane") or not ROOT.name.startswith(("task-08-09-", "ci-")):
         raise SystemExit("run only in the dedicated Linux server/CI directory")
@@ -160,9 +164,14 @@ def main():
     if STATE.exists() or ENV_FILE.exists() or WORKER_ENV.exists():
         raise SystemExit("previous acceptance state/config exists; inspect or clean it explicitly")
     suffix = uuid.uuid4().hex[:8]
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        api_port = listener.getsockname()[1]
     project = "acp-acceptance-" + suffix
     deployment = "acceptance-" + suffix
-    runner = docker("image", "inspect", "--format", "{{.Id}}", "acp-runner:mvp").stdout.strip()
+    runner = docker("image", "inspect", "--format", "{{.Id}}", args.runner_image).stdout.strip()
+    api_image = docker("image", "inspect", "--format", "{{.Id}}", args.api_image).stdout.strip()
+    worker_image = docker("image", "inspect", "--format", "{{.Id}}", args.worker_image).stdout.strip()
     data = ROOT / "build" / ("deployment-data-" + suffix)
     data.mkdir(parents=True)
     docker("run", "--rm", "--network", "none", "--user", "0", "--entrypoint", "python", "-v", f"{data}:/data", runner,
@@ -171,16 +180,17 @@ def main():
     DIAGNOSTIC_SECRETS.extend((token, password, dummy_provider))
     values = {"ACP_COMPOSE_PROJECT": project, "ACP_DEPLOYMENT_ID": deployment, "ACP_ENV": "production", "ACP_DATA_ROOT": str(data),
               "ACP_POSTGRES_PASSWORD": password, "ACP_DATABASE_URL": "postgres://acp:" + password + "@postgres:5432/acp?sslmode=disable",
-              "ACP_API_TOKEN": token, "ACP_API_PORT": "18080", "ACP_DOCKER_GID": str(Path("/var/run/docker.sock").stat().st_gid),
+              "ACP_API_TOKEN": token, "ACP_API_PORT": str(api_port), "ACP_DOCKER_GID": str(Path("/var/run/docker.sock").stat().st_gid),
               "ACP_RUNNER_IMAGE": runner, "ACP_REAL_RUNS_ENABLED": "false", "ACP_WORKER_CONCURRENCY": "2", "ACP_RUNNER_CREDENTIAL_ENVS": "",
-              "ACP_API_IMAGE": "acp-api:mvp", "ACP_WORKER_IMAGE": "acp-worker:mvp", "ACP_WORKER_ENV_FILE": str(WORKER_ENV)}
+              "ACP_API_IMAGE": api_image, "ACP_WORKER_IMAGE": worker_image, "ACP_WORKER_ENV_FILE": str(WORKER_ENV)}
+    values.update(ACP_API_METRICS_ADDR="0.0.0.0:9090", ACP_WORKER_METRICS_ADDR="0.0.0.0:9091", ACP_V2_SUBMISSIONS_ENABLED="false", ACP_EXECUTION_CAPACITY="2", ACP_GRADE_CAPACITY="1")
     for path, content in ((ENV_FILE, "".join(k + "=" + v + "\n" for k, v in values.items())), (WORKER_ENV, "TEST_PROVIDER_API_KEY=" + dummy_provider + "\n")):
         with path.open("x") as file:
             file.write(content)
         path.chmod(0o600)
     state = {"project": project, "deployment_id": deployment, "data_root": str(data), "env_file": str(ENV_FILE)}
     STATE.write_text(json.dumps(state))
-    env = {**controlled_environment(), **values, "ACP_API_URL": "http://127.0.0.1:18080"}
+    env = {**controlled_environment(), **values, "ACP_API_URL": "http://127.0.0.1:" + str(api_port)}
     evidence_dir = ROOT / "build/acceptance" / suffix
     evidence_dir.mkdir(parents=True)
     success = False
@@ -206,8 +216,9 @@ def main():
             if service != "worker":
                 assert not any(v.startswith("TEST_PROVIDER_API_KEY=") for v in info["Config"]["Env"])
             if service == "api":
-                expected_port = [{"HostIp": "127.0.0.1", "HostPort": "18080"}]
+                expected_port = [{"HostIp": "127.0.0.1", "HostPort": str(api_port)}]
                 assert info["HostConfig"]["PortBindings"]["8080/tcp"] == expected_port
+                assert set(info["HostConfig"]["PortBindings"]) == {"8080/tcp"}, "metrics must remain internal"
                 assert info["NetworkSettings"]["Ports"].get("8080/tcp") == expected_port, "host port was not actually published"
             else:
                 assert not info["HostConfig"]["PortBindings"]
@@ -215,6 +226,16 @@ def main():
         run(["python3", "scripts/smoke.py", "--mode", "fake", "--output-dir", str(smoke_dir)], env=env, timeout=120)
         evidence = json.loads((smoke_dir / "evidence.json").read_text())
         client = Client(env["ACP_API_URL"], token)
+        for path in ("/", "/experiments", "/attempts/fixture"):
+            assert b'<div id="root">' in client.request("GET", path, raw=True, auth=False)
+        page = client.request("GET", "/experiments", raw=True, auth=False).decode()
+        assets = re.findall(r'(?:src|href)="(/assets/[^\"]+)"', page)
+        assert assets and all(client.request("GET", asset, raw=True, auth=False) for asset in assets)
+        for service, port in (("api", 9090), ("worker", 9091)):
+            metrics = compose(state, "exec", "-T", "api", "healthcheck", "--metrics", f"http://{service}:{port}/metrics").stdout
+            assert "acp_execution_active_owners" in metrics and "acp_trace_query_seconds" in metrics
+            assert all(secret not in metrics for secret in (token, password, dummy_provider))
+            (evidence_dir / (service + "-metrics.prom")).write_text(metrics)
         for name in evidence["artifact_sha256"]:
             artifact = client.request("GET", f"/api/v1/attempts/{evidence['attempt_id']}/artifacts/{name}", raw=True)
             assert all(secret.encode() not in artifact for secret in (token, password, dummy_provider))
@@ -246,7 +267,7 @@ def main():
             assert all(secret not in log for secret in (token, password, dummy_provider))
             (evidence_dir / (service + ".log")).write_text(log)
         record = {"verified_at": datetime.now(timezone.utc).isoformat(), "deployment": state, "source_kind": "fake", "model_calls": 0,
-                  "checks": ["fresh_compose", "repeat_migrate_seed", "loopback_binding", "mount_isolation", "http_smoke", "artifact_auth_hash",
+                  "checks": ["fresh_compose", "repeat_migrate_seed", "loopback_binding", "mount_isolation", "http_smoke", "artifact_auth_hash", "spa_deep_links_assets", "internal_authenticated_metrics",
                              "restart_api_worker_postgres", "queue_history_independent", "secret_redaction", "fourteen_single_agent_starts"], "http_evidence": evidence}
         (evidence_dir / "deployment.json").write_text(json.dumps(record, indent=2))
         success = True

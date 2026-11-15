@@ -78,6 +78,9 @@ func (s *Service) CreateGrade(ctx context.Context, id, key string, in GradeInput
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return GradeCreatedResponse{}, translate(err)
 	}
+	if s.V2SubmissionsDisabled {
+		return GradeCreatedResponse{}, problem(503, "submissions_disabled", "v2 submissions are disabled; history remains readable")
+	}
 	a, err := st.Attempt(ctx, id)
 	if err != nil {
 		return GradeCreatedResponse{}, translate(err)
@@ -98,13 +101,18 @@ func (s *Service) CreateGrade(ctx context.Context, id, key string, in GradeInput
 	if parent.AttemptID != id || !parent.State.Terminal() || in.Retry && parent.State != domain.Failed {
 		return GradeCreatedResponse{}, problem(409, "grade_active", "parent must be a terminal grade for this attempt; retry requires failure")
 	}
-	evaluator, err := st.Evaluator(ctx, in.EvaluatorID)
-	if err != nil {
-		return GradeCreatedResponse{}, translate(err)
-	}
 	e, _, err := st.ExecutionV2(ctx, a)
 	if err != nil {
 		return GradeCreatedResponse{}, translate(err)
+	}
+	// A sealed attempt may only have the previous built-in revision registered.
+	// insertGrade registers the new one atomically with the first grade that uses it.
+	evaluator := evaluation.Rules(e.Run.ExecutorImage)
+	if in.EvaluatorID != evaluator.ID {
+		evaluator, err = st.Evaluator(ctx, in.EvaluatorID)
+		if err != nil {
+			return GradeCreatedResponse{}, translate(err)
+		}
 	}
 	run, err := s.buildGrade(ctx, e, in, evaluator)
 	if err != nil {
@@ -155,7 +163,7 @@ func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in Grade
 			Mode        string                     `json:"mode"`
 			ToolSchemas map[string]json.RawMessage `json:"tool_schemas"`
 		}
-		if json.Unmarshal(ev.Config, &config) != nil || config.Mode != "trace_rule" || ev.Name != expected.Name || ev.CodeSHA256 != expected.CodeSHA256 || ev.Image != e.Run.ExecutorImage || ev.TimeoutMS <= 0 || ev.TimeoutMS > 300000 {
+		if json.Unmarshal(ev.Config, &config) != nil || config.Mode != "trace_rule" || ev.Name != expected.Name || !domain.OneOf(ev.CodeSHA256, evaluation.RuleCodeHashes...) || ev.Image != e.Run.ExecutorImage || ev.TimeoutMS <= 0 || ev.TimeoutMS > 300000 {
 			return out, problem(422, "evaluator_unavailable", "rule revision is not installed in this executor")
 		}
 		var revision domain.TraceRevision
@@ -166,7 +174,7 @@ func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in Grade
 			}
 			return out, translate(err)
 		}
-		if !domain.OneOf(revision.ATIFSchema, "ATIF-v1.8", "unavailable") {
+		if revision.ATIFSchema != "unavailable" && !evaluation.SupportsRuleATIF(ev.Requirements, revision.ATIFSchema) {
 			return out, evidenceInsufficient()
 		}
 		g.Trace = &revision
@@ -265,14 +273,17 @@ func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in Grade
 		if a.Role == "atif" || a.Role == "trace_manifest" {
 			var raw []byte
 			raw, err = io.ReadAll(io.LimitReader(f, domain.MaxRawTraceBytes+1))
-			if err == nil {
-				var schema map[string]json.RawMessage
-				if json.Unmarshal(raw, &schema) != nil {
-					err = errors.New("invalid trace schema")
-				}
+			var header struct {
+				Version string `json:"schema_version"`
+				Schema  string `json:"schema"`
 			}
-			if g.Trace == nil || a.SHA256 != g.Trace.ArtifactSHA256 {
-				err = errors.New("trace artifact hash mismatch")
+			if err == nil {
+				err = json.Unmarshal(raw, &header)
+			}
+			if g.Trace == nil || a.SHA256 != g.Trace.ArtifactSHA256 ||
+				a.Role == "atif" && (g.Trace.ATIFSchema == "unavailable" || header.Version != g.Trace.ATIFSchema) ||
+				a.Role == "trace_manifest" && (g.Trace.ATIFSchema != "unavailable" || header.Schema != "acp.collection/1") {
+				err = errors.New("trace artifact does not match its revision")
 			}
 		}
 		f.Close()
@@ -402,7 +413,32 @@ func (s *Service) Grade(ctx context.Context, id string, after string, limit int)
 
 func (s *Service) GradeEvaluators(ctx context.Context) ([]domain.EvaluatorRevision, error) {
 	out, err := store.New(s.Pool).Evaluators(ctx)
-	return out, translate(err)
+	if err != nil {
+		return nil, translate(err)
+	}
+	// Offer the current input contract for images already known to contain the
+	// same rule code. Keep registered historical and custom revisions selectable.
+	registered := make(map[string]bool, len(out))
+	for _, ev := range out {
+		registered[ev.ID] = true
+	}
+	for _, ev := range out {
+		if ev.CodeSHA256 != evaluation.RulesSHA256 {
+			continue
+		}
+		current := evaluation.Rules(ev.Image)
+		if ev.Name == current.Name && !registered[current.ID] {
+			out = append(out, current)
+			registered[current.ID] = true
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Revision < out[j].Revision
+	})
+	return out, nil
 }
 
 func (s *Service) prepareInitialGrade(ctx context.Context, e runner.ExecutionV2, r runner.ResultV2) (runner.ResultV2, error) {
@@ -445,7 +481,12 @@ func (s *Service) automaticRule(ctx context.Context, e runner.ExecutionV2) (*run
 	if err != nil {
 		return nil, err
 	}
-	ev := evaluation.Rules(e.Run.ExecutorImage)
+	// Frozen executor images keep their registered implementation when the
+	// control plane is upgraded. grade.py verifies the actual file SHA again.
+	ev, err := store.New(s.Pool).RegisteredRules(ctx, evaluation.Rules(e.Run.ExecutorImage), evaluation.RuleCodeHashes)
+	if err != nil {
+		return nil, err
+	}
 	run, err := s.buildGrade(ctx, e, GradeInput{Mode: "trace_rule", EvaluatorID: ev.ID, TraceRevisionID: *id, ParentID: e.Run.InitialGradeID, Reason: "Initial deterministic rules"}, ev)
 	if err != nil {
 		return nil, err
@@ -456,14 +497,17 @@ func (s *Service) automaticRule(ctx context.Context, e runner.ExecutionV2) (*run
 // Input validation failed before any grade creator could exist. Persist that
 // failure in the initial transaction without inventing outputs or capacity use.
 func (s *Service) failedAutomaticRule(ctx context.Context, tx pgx.Tx, e runner.ExecutionV2) error {
-	ev := evaluation.Rules(e.Run.ExecutorImage)
 	st := store.New(tx)
+	ev, err := st.RegisteredRules(ctx, evaluation.Rules(e.Run.ExecutorImage), evaluation.RuleCodeHashes)
+	if err != nil {
+		return err
+	}
 	if err := st.RegisterEvaluator(ctx, ev); err != nil {
 		return err
 	}
 	id := uuid.NewString()
 	raw, _ := domain.CanonicalJSON(map[string]any{"schema": "acp.grade-input-failure/1", "attempt_id": e.Attempt.ID, "parent_grade_run_id": e.Run.InitialGradeID, "evaluator_revision_id": ev.ID, "reason": "evidence_insufficient"})
-	_, err := tx.Exec(ctx, `INSERT INTO grade_runs(id,attempt_id,evaluator_revision_id,input_manifest,input_sha256,trigger,parent_id) VALUES($1,$2,$3,$4,$5,'rule',$6)`, id, e.Attempt.ID, ev.ID, raw, domain.SHA256(raw), e.Run.InitialGradeID)
+	_, err = tx.Exec(ctx, `INSERT INTO grade_runs(id,attempt_id,evaluator_revision_id,input_manifest,input_sha256,trigger,parent_id) VALUES($1,$2,$3,$4,$5,'rule',$6)`, id, e.Attempt.ID, ev.ID, raw, domain.SHA256(raw), e.Run.InitialGradeID)
 	if err != nil {
 		return err
 	}

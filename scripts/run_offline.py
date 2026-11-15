@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import time
 import uuid
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 POSTGRES = "postgres:18.0-bookworm@sha256:3f55f8895c4ed50603e2fbdfc72fffeeaba3173321fee5cb825bbbeb30d9d854"
@@ -20,8 +21,20 @@ def docker(*args, check=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("all", "go", "docker", "recovery", "python"), default="all")
+    parser.add_argument("--mode", choices=("all", "go", "docker", "recovery", "python", "vnext"), default="all")
+    parser.add_argument("--suite", choices=("db", "lifecycle", "browser", "deployment", "performance", "fault"), default="db")
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--case", action="append")
+    parser.add_argument("--module-cache", type=Path)
     args = parser.parse_args()
+    if args.mode == "vnext":
+        command = [sys.executable, str(ROOT / "scripts/verify_vnext.py"), "--suite", args.suite]
+        if args.module_cache: command += ["--module-cache", str(args.module_cache)]
+        if args.plan: command += ["--plan", str(args.plan)]
+        for case in args.case or []: command += ["--case", case]
+        raise SystemExit(subprocess.run(command, cwd=ROOT).returncode)
+    if args.case or args.module_cache or args.plan or args.suite != "db":
+        parser.error("suite/case/plan/module-cache require --mode vnext")
     if ROOT.parent != Path("/data/agent-control-plane") or not ROOT.name.startswith(("task-08-09-", "ci-")):
         raise SystemExit("run only in the dedicated server/CI directory")
     name = "acp-offline-" + uuid.uuid4().hex[:8]

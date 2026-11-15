@@ -10,10 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentcontrolplane/internal/config"
 	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/platform"
 	"agentcontrolplane/internal/queue"
@@ -33,11 +36,12 @@ func (harborReadiness) CheckResources(context.Context, []string) (string, []stri
 }
 
 type harborEnv struct {
-	s    *service.Service
-	h    *runner.Harbor
-	ctx  context.Context
-	e    runner.ExecutionV2
-	root string
+	s          *service.Service
+	h          *runner.Harbor
+	ctx        context.Context
+	e          runner.ExecutionV2
+	root       string
+	deliveries atomic.Int32
 }
 
 func harborTestEnv(t *testing.T, point string, hardMS ...int64) *harborEnv {
@@ -49,7 +53,7 @@ func harborTestEnvWithTask(t *testing.T, point, source string, configure func(st
 		t.Skip("requires isolated Harbor Docker verification")
 	}
 	base := os.Getenv("ACP_HARBOR_EVIDENCE_ROOT")
-	if !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task06-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task08-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task09-") {
+	if !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task06-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task08-") && !strings.HasPrefix(base, "/data/agent-control-plane/vnext-task09-") && !regexp.MustCompile(`^/data/agent-control-plane/ci-vnext-[a-z0-9][a-z0-9-]{0,60}/build/(vnext/)?vnext-[a-z0-9]+/owners$`).MatchString(base) {
 		t.Fatal("dedicated server evidence root required")
 	}
 	root, err := os.MkdirTemp(base, "owner-")
@@ -67,7 +71,8 @@ func harborTestEnvWithTask(t *testing.T, point, source string, configure func(st
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &service.Service{Pool: pool, Queue: client, DeploymentID: "task06-" + uuid.NewString()[:8], DataRoot: root}
+	s := service.New(config.Config{DataRoot: root, DeploymentID: "task06-" + uuid.NewString()[:8], V2SubmissionsEnabled: true}, pool)
+	s.Queue = client
 	h, err := runner.NewHarbor(root, root, s.DeploymentID, s.GuardExecutionV2)
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +168,7 @@ func harborTestEnvWithTask(t *testing.T, point, source string, configure func(st
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &harborEnv{s, h, ctx, e, filepath.Join(root, s.DeploymentID, "attempt", id)}
+	env := &harborEnv{s: s, h: h, ctx: ctx, e: e, root: filepath.Join(root, s.DeploymentID, "attempt", id)}
 	control := h.Control
 	h.Control = func(ctx context.Context, raw []byte) ([]byte, error) {
 		var req struct {
@@ -202,6 +207,7 @@ func harborTestEnvWithTask(t *testing.T, point, source string, configure func(st
 	return env
 }
 func (e *harborEnv) execute(ctx context.Context, complete queue.Complete) error {
+	e.deliveries.Add(1)
 	return e.s.ExecuteAttemptV2(ctx, e.e.Attempt.ID, *e.e.Attempt.RiverJobID, complete)
 }
 func noComplete(context.Context, pgx.Tx) error { return nil }
@@ -230,11 +236,51 @@ func (e *harborEnv) release(t *testing.T, point string) {
 		t.Fatal(err)
 	}
 }
-func (e *harborEnv) starts(t *testing.T, want int) {
+func (e *harborEnv) starts(t *testing.T, want int) int {
 	t.Helper()
 	raw, _ := os.ReadFile(filepath.Join(e.root, "shared/timeline/agent.jsonl"))
-	if count := strings.Count(string(raw), `"event": "agent_started"`); count != want {
+	count := strings.Count(string(raw), `"event": "agent_started"`)
+	if count != want {
 		t.Fatalf("agent starts %d, want %d", count, want)
+	}
+	return count
+}
+
+// Both ends of a duration come from the database clock. The adoption endpoint
+// is the first observation after the guarded inventory transaction commits.
+func (e *harborEnv) recordFault(t *testing.T, starts, redeliveries int, ready, adopted *time.Time) {
+	t.Helper()
+	a := e.terminal(t)
+	var stopped time.Time
+	var registered, removed int
+	err := e.s.Pool.QueryRow(e.ctx, `SELECT s.resources_stopped_at, count(r.actual_id),
+	count(*) FILTER (WHERE r.state='removed') FROM execution_sessions s
+	LEFT JOIN execution_resources r USING(owner_kind,owner_id)
+	WHERE s.owner_kind='attempt' AND s.owner_id=$1 GROUP BY s.resources_stopped_at`, a.ID).Scan(&stopped, &registered, &removed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeats := int(e.deliveries.Load()) - 1
+	if repeats != redeliveries {
+		t.Fatalf("repeat execute deliveries %d, want %d", repeats, redeliveries)
+	}
+	record := map[string]any{"scenario": t.Name(), "deployment_id": e.s.DeploymentID, "attempt_id": a.ID, "state": a.State,
+		"agent_starts": starts, "repeat_execute_deliveries": repeats, "registered_resources": registered,
+		"removed_resources": removed, "cancel_requested_at": a.CancelRequestedAt, "resources_stopped_at": stopped,
+		"finished_at": a.FinishedAt, "restored_worker_ready_at": ready, "adoption_observed_at": adopted}
+	if a.CancelRequestedAt != nil {
+		record["cancel_to_stop_ms"] = stopped.Sub(*a.CancelRequestedAt).Milliseconds()
+	}
+	if ready != nil && adopted != nil {
+		record["ready_to_adoption_observed_ms"] = adopted.Sub(*ready).Milliseconds()
+	}
+	b, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("acp_fault_measurement %s", b)
+	if err = os.WriteFile(filepath.Join(e.root, "fault-measurement.json"), b, 0644); err != nil {
+		t.Fatal(err)
 	}
 }
 func (e *harborEnv) terminal(t *testing.T) domain.Attempt {
@@ -312,6 +358,16 @@ func TestHarborWorkerShutdownAdopts(t *testing.T) {
 	if e.s.Admission.Count() != 1 {
 		t.Fatal("startup lost live owner")
 	}
+	var ready, adopted time.Time
+	if err = e.s.Pool.QueryRow(e.ctx, "SELECT clock_timestamp()").Scan(&ready); err != nil {
+		t.Fatal(err)
+	}
+	if _, done, err := e.h.Recover(e.ctx, e.e); err != nil || done {
+		t.Fatal("expected a running owner", err)
+	}
+	if err = e.s.Pool.QueryRow(e.ctx, "SELECT clock_timestamp()").Scan(&adopted); err != nil {
+		t.Fatal(err)
+	}
 	e.release(t, "agent.running")
 	if err = e.execute(e.ctx, noComplete); err != nil {
 		t.Fatal(err)
@@ -321,7 +377,7 @@ func TestHarborWorkerShutdownAdopts(t *testing.T) {
 	if !before.Launch.Deadline.Equal(after.Launch.Deadline) {
 		t.Fatal("adoption extended deadline")
 	}
-	e.starts(t, 1)
+	e.recordFault(t, e.starts(t, 1), 1, &ready, &adopted)
 }
 func TestHarborDeadSupervisorKeepsChildAndCapacity(t *testing.T) {
 	e := harborTestEnv(t, "agent.running")
@@ -426,9 +482,9 @@ func TestHarborChildResponseLossAndCancelBeforeVerifier(t *testing.T) {
 				t.Fatal("cancellation did not settle")
 			}
 			if point == "verifier.before_create" {
-				e.starts(t, 1)
+				e.recordFault(t, e.starts(t, 1), 0, nil, nil)
 			} else {
-				e.starts(t, 0)
+				e.recordFault(t, e.starts(t, 0), 0, nil, nil)
 			}
 		})
 	}

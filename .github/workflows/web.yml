@@ -1,0 +1,49 @@
+name: Web contract and build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18.0-bookworm
+        env:
+          POSTGRES_USER: acp_test
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: acp_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U acp_test -d acp_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.11.0'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: go run ./cmd/openapi
+      - run: npm run generate
+        working-directory: web
+      - run: git diff --exit-code -- web/openapi.json web/src/api/schema.d.ts
+      - run: npm run build
+        working-directory: web
+      - run: go test ./internal/api -run '^TestWeb'
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: python3 scripts/verify_web.py
+        env:
+          ACP_TEST_DATABASE_URL: postgres://acp_test:fixture-only-password@localhost:5432/acp_test?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-acceptance
+          path: |
+            build/vnext/web-*/
+            web/test-results/

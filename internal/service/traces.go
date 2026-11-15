@@ -38,17 +38,23 @@ func (s *Service) TraceEvents(ctx context.Context, id string, after int64, limit
 	if err != nil {
 		return domain.TracePage{}, translate(err)
 	}
-	defer tx.Rollback(context.Background())
+	defer tx.Rollback(context.WithoutCancel(ctx))
 	out, err := store.New(tx).TraceEvents(ctx, id, after, limit)
 	if errors.Is(err, store.ErrTracePayloadUnavailable) {
 		return domain.TracePage{}, problem(409, "evidence_unavailable", "original event payload is unavailable; reimport the source evidence")
 	}
 	return out, translate(err)
 }
-func (s *Service) TraceRevisions(ctx context.Context, id string) ([]domain.TraceRevision, error) {
+func (s *Service) TraceRevisions(ctx context.Context, id, include string) ([]domain.ListedTraceRevision, error) {
 	id, err := normalizeID(id)
 	if err != nil {
 		return nil, err
+	}
+	if include != "" {
+		include, err = normalizeID(include)
+		if err != nil {
+			return nil, err
+		}
 	}
 	a, err := store.New(s.Pool).Attempt(ctx, id)
 	if err != nil {
@@ -57,8 +63,20 @@ func (s *Service) TraceRevisions(ctx context.Context, id string) ([]domain.Trace
 	if a.ProtocolMajor != 2 {
 		return nil, problem(404, "not_found", "resource not found")
 	}
-	out, err := store.New(s.Pool).TraceRevisions(ctx, id)
+	out, err := store.New(s.Pool).TraceRevisions(ctx, id, include)
 	return out, translate(err)
+}
+
+func (s *Service) TraceNode(ctx context.Context, revision, key string) (domain.TraceNode, error) {
+	id, err := normalizeID(revision)
+	if err != nil {
+		return domain.TraceNode{}, err
+	}
+	if !domain.SHA256Pattern.MatchString(key) {
+		return domain.TraceNode{}, problem(422, "invalid_input", "invalid node key")
+	}
+	n, err := store.New(s.Pool).TraceNode(ctx, id, key)
+	return n, translate(err)
 }
 
 type NodeQuery struct {
@@ -129,9 +147,6 @@ func (s *Service) ArtifactV2(ctx context.Context, id string) (artifacts.Download
 }
 
 func (s *Service) collectEvidence(ctx context.Context, e runner.ExecutionV2, r runner.ResultV2) (runner.ResultV2, error) {
-	if s.DataRoot == "" {
-		return r, nil
-	}
 	var stopped bool
 	if err := s.Pool.QueryRow(ctx, `SELECT resources_stopped_at IS NOT NULL FROM execution_sessions WHERE owner_kind='attempt' AND owner_id=$1`, e.Attempt.ID).Scan(&stopped); err != nil {
 		return r, err

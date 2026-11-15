@@ -64,6 +64,44 @@ def test_factory_uses_pinned_implementations_and_exact_configuration(tmp_path, k
         assert "resume" not in argv
 
 
+@pytest.mark.parametrize("kind", ["codex", "patchloop"])
+@pytest.mark.parametrize("task_name", ["harbor-mvp/tasks/calculator-division", "real-subset/tasks/open-jarvis__OpenJarvis-465"])
+def test_main_evaluation_profile_selects_registered_agent(tmp_path, monkeypatch, kind, task_name):
+    from acp_executor.identity import Owner
+    from acp_executor.catalog import load_provider_bindings
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    from prepare_harbor_tasks import DEFAULT_BINDINGS, EVALUATION_PROFILES, evaluation_profiles, materialize
+
+    binding = load_provider_bindings(DEFAULT_BINDINGS)
+    run = real_run(kind).model_dump(mode="json", exclude_none=True)
+    profiles = evaluation_profiles(run["executor_image"], binding, json.loads(EVALUATION_PROFILES.read_bytes()))
+    config = next(p["config"] for p in profiles if p["config"]["agent_kind"] == kind)
+    source = ROOT / "datasets" / task_name
+    suite = source.parents[1]
+    tasks = json.loads((suite / "manifest.json").read_bytes())["tasks"]
+    images = {t["id"]: "sha256:" + digest(t) for t in tasks}
+    prepared = tmp_path / "prepared"
+    dataset = materialize(suite, images, prepared)
+    case = next(t for t in dataset["manifest"]["tasks"] if t["id"] == source.name)
+    run["snapshot"].update(config=config, config_sha256=digest(config), case=case,
+                           manifest_sha256=digest(dataset["manifest"]), source_sha256=dataset["source_sha256"])
+    run["required_versions"] = config["versions"]
+    run["input_sha256"] = run_hash(canonical_json(run))
+    frozen = Run.model_validate(run)
+    task = prepared / case["task_path"]
+    owner = Owner("test", "attempt", "a" * 32, "b" * 64)
+    trial = config_for({"owner": owner.as_dict(), "trial_name": "trial"}, task, tmp_path)
+    trial = configure_real(trial, frozen, task, binding)
+    agent = AgentFactory.create_agent_from_config(trial.agent, logs_dir=tmp_path / "logs")
+    assert trial.agent.base_url == "https://api.deepseek.com" and trial.agent.model_api_key_name == "DEEPSEEK_API_KEY"
+    assert (trial.agent.model_name, trial.agent.override_timeout_sec) == ("deepseek-flash", 300)
+    if kind == "patchloop":
+        assert isinstance(agent, PatchLoop) and agent.config["versions"]["adapter"] == "acp-patchloop-eval-1"
+        assert agent.recipe["case_id"] == task.name
+    else:
+        assert isinstance(agent, Codex) and "model_reasoning_effort=high" in agent.compile_cli_flags()
+
+
 @pytest.mark.parametrize("field", ["effort", "credential", "version", "endpoint", "environment_override", "capability"])
 def test_real_configuration_fails_closed(field, tmp_path):
     run, catalog = real_run("patchloop"), bindings()
@@ -121,6 +159,14 @@ def test_patchloop_invokes_once_and_passes_only_selected_key(tmp_path, monkeypat
     assert len(calls) == 1
     assert calls[0][1]["env"] == {"ACP_FIXTURE_API_KEY": "synthetic-selected"}
     assert "synthetic-selected" not in calls[0][0] and context.metadata["session_id"] == "native-session"
+
+
+def test_evaluation_cannot_run_before_harbor_setup(tmp_path):
+    config = real_run("patchloop").snapshot.config.model_dump()
+    config["versions"]["adapter"] = "acp-patchloop-eval-1"
+    agent = PatchLoop(logs_dir=tmp_path, acp_config=config, acp_binding={}, acp_recipe={})
+    with pytest.raises(PatchLoopFailure, match="verified Harbor environment"):
+        asyncio.run(agent.run("fix", None, AgentContext()))
 
 
 @pytest.mark.parametrize("network", [False, True])

@@ -29,6 +29,10 @@ type Config struct {
 	AcceptanceManifest       *domain.AcceptancePlan
 	AcceptanceManifestSHA256 string
 	MinFreeDiskBytes         uint64
+	MetricsAddr              string
+	V2SubmissionsEnabled     bool
+	ExecutionCapacity        int
+	GradeCapacity            int
 }
 
 var ImageID = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|[^\s]+@sha256:[0-9a-f]{64})$`)
@@ -41,10 +45,30 @@ func Load(role string) (Config, error) {
 	c.DeploymentID = env("ACP_DEPLOYMENT_ID", "mvp")
 	c.DockerDataRoot = env("ACP_DOCKER_DATA_ROOT", c.DataRoot)
 	c.CredentialAllowlist = env("ACP_RUNNER_CREDENTIAL_ENVS", "")
+	c.MetricsAddr = env("ACP_METRICS_ADDR", "")
 	var err error
 	c.WorkerConcurrency, err = strconv.Atoi(env("ACP_WORKER_CONCURRENCY", "2"))
 	if err != nil {
 		return Config{}, errors.New("ACP_WORKER_CONCURRENCY must be an integer")
+	}
+	c.ExecutionCapacity, err = strconv.Atoi(env("ACP_EXECUTION_CAPACITY", strconv.Itoa(c.WorkerConcurrency)))
+	if err != nil || c.ExecutionCapacity < 1 || c.ExecutionCapacity > 64 {
+		return Config{}, errors.New("ACP_EXECUTION_CAPACITY must be between 1 and 64")
+	}
+	c.GradeCapacity, err = strconv.Atoi(env("ACP_GRADE_CAPACITY", strconv.Itoa(c.ExecutionCapacity)))
+	if err != nil || c.GradeCapacity < 1 || c.GradeCapacity > c.ExecutionCapacity {
+		return Config{}, errors.New("ACP_GRADE_CAPACITY must be positive and no greater than shared execution capacity")
+	}
+	c.V2SubmissionsEnabled, err = strconv.ParseBool(env("ACP_V2_SUBMISSIONS_ENABLED", "false"))
+	if err != nil {
+		return Config{}, errors.New("ACP_V2_SUBMISSIONS_ENABLED must be a boolean")
+	}
+	if c.MetricsAddr != "" {
+		host, port, parseErr := net.SplitHostPort(c.MetricsAddr)
+		n, numErr := strconv.Atoi(port)
+		if parseErr != nil || numErr != nil || net.ParseIP(host) == nil || n < 1024 || n > 65535 {
+			return Config{}, errors.New("ACP_METRICS_ADDR must be an explicit IP and unprivileged port")
+		}
 	}
 	c.RealRunsEnabled, err = strconv.ParseBool(env("ACP_REAL_RUNS_ENABLED", "false"))
 	if err != nil {

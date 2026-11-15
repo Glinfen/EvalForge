@@ -1,0 +1,125 @@
+:root {
+  font-family: Inter, "Microsoft YaHei", sans-serif;
+  color: #20332d;
+  background: #f3f5f3;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.app {
+  min-height: 100vh;
+}
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #163e30 !important;
+  color: #eaf2ee !important;
+  padding: 0 32px !important;
+}
+.brand {
+  color: white;
+  font-size: 19px;
+  font-weight: 650;
+}
+.content {
+  max-width: 1440px;
+  width: 100%;
+  margin: auto;
+  padding: 32px;
+}
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 24px;
+  gap: 16px;
+}
+.page-head h1 {
+  margin: 0;
+  font-size: 28px;
+}
+.muted {
+  color: #65736d;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.toolbar {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.welcome {
+  padding: 60px 10px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+}
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 420px;
+  overflow: auto;
+  background: #f3f5f4;
+  padding: 16px;
+  font-size: 12px;
+}
+.trace-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(280px, 2fr);
+  gap: 20px;
+}
+.trace-list {
+  max-height: 560px;
+  overflow: auto;
+}
+.trace-list button {
+  width: 100%;
+  text-align: left;
+  margin-bottom: 6px;
+  height: auto;
+  padding: 10px;
+}
+.ant-alert {
+  margin-bottom: 12px;
+}
+.ant-table-wrapper {
+  overflow: auto;
+}
+.ant-drawer-body .ant-form-item {
+  margin-bottom: 18px;
+}
+:focus-visible {
+  outline: 3px solid #cb8b2e;
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .content {
+    padding: 18px;
+  }
+  .header {
+    padding: 0 16px !important;
+  }
+  .header .workspace-label {
+    display: none;
+  }
+  .trace-grid {
+    grid-template-columns: 1fr;
+  }
+  .page-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .brand {
+    font-size: 16px;
+  }
+}

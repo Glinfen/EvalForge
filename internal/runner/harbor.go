@@ -125,10 +125,14 @@ func (h *Harbor) operation(ctx context.Context, e ExecutionV2, action string) (O
 	}
 	raw, err = h.Control(ctx, raw)
 	if err != nil {
+		var unavailable *CleanupError
+		if action == "inspect" && errors.As(err, &unavailable) {
+			return ObservationV2{State: "inspection_pending", Unresolved: []string{"control_inspection_unavailable"}}, nil
+		}
 		return ObservationV2{}, err
 	}
 	var o ObservationV2
-	if domain.DecodeStrict(raw, &o) != nil || !domain.OneOf(o.State, "absent", "prepared", "created", "running", "stopped", "cleanup_required", "removed") {
+	if domain.DecodeStrict(raw, &o) != nil || !domain.OneOf(o.State, "absent", "prepared", "created", "running", "stopped", "cleanup_required", "inspection_pending", "removed") {
 		return o, &CleanupError{}
 	}
 	return o, nil
@@ -152,12 +156,25 @@ func (h *Harbor) guarded(ctx context.Context, e ExecutionV2, action ControlActio
 	return o, current, err
 }
 func (h *Harbor) EnsureResult(ctx context.Context, e ExecutionV2) (ResultV2, error) {
-	if r, ready, err := h.Recover(ctx, e); ready || err != nil {
-		return r, err
-	}
-	o, current, err := h.guarded(ctx, e, ControlRecover, "inspect")
-	if err != nil {
-		return ResultV2{}, err
+	var o ObservationV2
+	var current ExecutionV2
+	var err error
+	for {
+		o, current, err = h.guarded(ctx, e, ControlRecover, "inspect")
+		if err != nil {
+			return ResultV2{}, err
+		}
+		if r, ready, err := h.recoverObservation(ctx, current, o); ready || err != nil {
+			return r, err
+		}
+		if o.State != "inspection_pending" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ResultV2{}, ctx.Err()
+		case <-time.After(h.PollInterval):
+		}
 	}
 	if o.State == "absent" {
 		if current.Launch != nil {
@@ -202,11 +219,14 @@ func (h *Harbor) Recover(ctx context.Context, e ExecutionV2) (ResultV2, bool, er
 	if err != nil {
 		return ResultV2{}, false, err
 	}
-	if o.State == "absent" && current.Launch == nil && !current.Sealed && !current.CancelRequested() && current.WorkState() != domain.CleanupRequired {
-		return ResultV2{}, false, nil
-	}
+	return h.recoverObservation(ctx, current, o)
+}
+func (h *Harbor) recoverObservation(ctx context.Context, current ExecutionV2, o ObservationV2) (ResultV2, bool, error) {
 	expired := current.Launch != nil && !time.Now().Before(current.Launch.Deadline)
-	if (o.State == "running" || o.State == "created" || o.State == "prepared") && !expired && !current.Sealed && !current.CancelRequested() && current.WorkState() != domain.CleanupRequired {
+	// The launch intent commits before prepare publishes the supervisor plan.
+	// An observer in that interval must leave the active creator alone. A
+	// redelivered worker checks the intent in EnsureResult before creating.
+	if domain.OneOf(o.State, "absent", "prepared", "created", "running", "inspection_pending") && !expired && !current.Sealed && !current.CancelRequested() && current.WorkState() != domain.CleanupRequired {
 		return ResultV2{}, false, nil
 	}
 	stopped, err := h.Stop(ctx, current)

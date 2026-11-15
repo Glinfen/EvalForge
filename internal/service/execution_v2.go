@@ -355,7 +355,8 @@ func (s *Service) reconcileV2(ctx context.Context, a domain.Attempt, jobState st
 		// the next worker's adoption into an unsolicited stop.
 		// A queued owner without launch intent has never claimed execution
 		// capacity. An inspection failure cannot turn it into an admitted owner.
-		if (a.State != domain.Queued || e.Launch != nil) && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		var cleanup *runner.CleanupError
+		if (a.State != domain.Queued || e.Launch != nil) && ctx.Err() == nil && errors.As(err, &cleanup) {
 			s.markCleanup(ctx, a.ID)
 		}
 		return err

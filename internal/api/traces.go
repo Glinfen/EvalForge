@@ -25,9 +25,13 @@ func registerTraces(app huma.API, backend Backend) {
 		}
 		return &eventOutput{out}, nil
 	})
-	type revisionOutput struct{ Body []domain.TraceRevision }
-	huma.Register(app, operationV2("GET", "/attempts/{id}/trace-revisions", "list-trace-revisions", 200), func(ctx context.Context, in *taskInput) (*revisionOutput, error) {
-		out, err := backend.TraceRevisions(ctx, in.ID)
+	type revisionInput struct {
+		ID      string `path:"id" format:"uuid"`
+		Include string `query:"include" format:"uuid" doc:"Include this pinned revision in the bounded history for the attempt."`
+	}
+	type revisionOutput struct{ Body []domain.ListedTraceRevision }
+	huma.Register(app, operationV2("GET", "/attempts/{id}/trace-revisions", "list-trace-revisions", 200), func(ctx context.Context, in *revisionInput) (*revisionOutput, error) {
+		out, err := backend.TraceRevisions(ctx, in.ID, in.Include)
 		if err != nil {
 			return nil, apiError(err)
 		}
@@ -48,6 +52,18 @@ func registerTraces(app huma.API, backend Backend) {
 			return nil, apiError(err)
 		}
 		return &nodesOutput{out}, nil
+	})
+	type nodeInput struct {
+		ID  string `path:"id" format:"uuid"`
+		Key string `path:"node_key" pattern:"^[0-9a-f]{64}$"`
+	}
+	type nodeOutput struct{ Body domain.TraceNode }
+	huma.Register(app, operationV2("GET", "/trace-revisions/{id}/nodes/{node_key}", "get-trace-node", 200), func(ctx context.Context, in *nodeInput) (*nodeOutput, error) {
+		node, err := backend.TraceNode(ctx, in.ID, in.Key)
+		if err != nil {
+			return nil, apiError(err)
+		}
+		return &nodeOutput{node}, nil
 	})
 	type downloadOutput struct{ Body func(huma.Context) }
 	op := operationV2("GET", "/artifacts/{id}", "download-published-artifact", 200)

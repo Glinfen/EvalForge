@@ -3,6 +3,7 @@ package main
 import (
 	"agentcontrolplane/internal/config"
 	"agentcontrolplane/internal/domain"
+	"agentcontrolplane/internal/observability"
 	"agentcontrolplane/internal/platform"
 	"agentcontrolplane/internal/queue"
 	"agentcontrolplane/internal/runner"
@@ -39,10 +40,7 @@ func run() error {
 	if err = platform.CheckSchema(ctx, pool); err != nil {
 		return err
 	}
-	backend := &service.Service{Pool: pool, RealRunsEnabled: c.RealRunsEnabled, DeploymentID: c.DeploymentID}
-	backend.AcceptanceMode = c.AcceptanceMode
-	backend.AcceptanceManifest = c.AcceptanceManifest
-	backend.AcceptanceManifestSHA256 = c.AcceptanceManifestSHA256
+	backend := service.New(c, pool)
 	var credentials []string
 	if c.CredentialAllowlist != "" {
 		for _, name := range strings.Split(c.CredentialAllowlist, ",") {
@@ -61,7 +59,7 @@ func run() error {
 		return fmt.Errorf("River client configuration invalid")
 	}
 	backend.Queue = client
-	harbor, err := runner.NewHarbor(c.DataRoot, c.DockerDataRoot, c.DeploymentID, backend.GuardExecutionV2)
+	harbor, err := runner.NewHarbor(backend.DataRoot, c.DockerDataRoot, c.DeploymentID, backend.GuardExecutionV2)
 	if err != nil {
 		return err
 	}
@@ -80,11 +78,16 @@ func run() error {
 	// still-locked connection to the pool.
 	defer func() { _ = owner.Conn().Close(context.Background()); owner.Release() }()
 	restore, cancelRestore := context.WithTimeout(ctx, 60*time.Second)
-	err = backend.RestoreAdmission(restore, c.WorkerConcurrency, harbor)
+	err = backend.RestoreAdmission(restore, c.ExecutionCapacity, harbor, c.GradeCapacity)
 	cancelRestore()
 	if err != nil {
 		return err
 	}
+	stopMetrics, err := observability.Start(ctx, c.MetricsAddr, c.APIToken, observability.Default)
+	if err != nil {
+		return err
+	}
+	defer stopMetrics()
 	monitorCtx, stopMonitor := context.WithCancel(ctx)
 	monitorDone := make(chan struct{})
 	go func() { defer close(monitorDone); service.MonitorWorker(monitorCtx, owner, stop) }()

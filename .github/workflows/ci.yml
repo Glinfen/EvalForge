@@ -1,4 +1,4 @@
-name: Offline MVP verification
+name: Offline v1 and v2 verification
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -16,10 +16,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          workspace="/data/agent-control-plane/ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          workspace="/data/agent-control-plane/ci-vnext-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           sudo mkdir -p "$workspace"
           sudo chown "$USER:$(id -gn)" "$workspace"
           cp -a "$GITHUB_WORKSPACE/." "$workspace/"
+          cd "$workspace"
+          python3 scripts/package_workspace.py --output build/ci-source.tar.gz
+          tar -xzf build/ci-source.tar.gz source-manifest.json
           echo "ACP_CI_WORKSPACE=$workspace" >> "$GITHUB_ENV"
       - name: Import the exact reviewed dependency
         shell: bash
@@ -37,6 +40,7 @@ jobs:
           docker build -f docker/runner.Dockerfile -t acp-runner:mvp .
           docker build -f docker/api.Dockerfile -t acp-api:mvp .
           docker build -f docker/worker.Dockerfile -t acp-worker:mvp .
+          docker build -f docker/executor.Dockerfile --target runtime -t acp-executor:vnext .
           mkdir -p build/go-cache build/go-build-cache
           docker run --rm -v "$PWD:/src" -v "$PWD/build/go-cache:/go" -w /src acp-verification:mvp go mod download
           echo "ACP_TEST_RUNNER_IMAGE=$(docker image inspect --format '{{.Id}}' acp-runner:mvp)" >> "$GITHUB_ENV"
@@ -46,6 +50,12 @@ jobs:
           set -euo pipefail
           cd "$ACP_CI_WORKSPACE"
           python3 scripts/run_offline.py 2>&1 | tee build/offline-verification.log
+      - name: Verify v2 deployment contracts and committed evidence metrics
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$ACP_CI_WORKSPACE"
+          python3 scripts/verify_vnext.py --suite db --module-cache build/go-cache/pkg/mod
       - name: Verify Compose, HTTP client and persisted history
         shell: bash
         run: |
@@ -63,4 +73,5 @@ jobs:
             ${{ env.ACP_CI_WORKSPACE }}/build/acceptance/**/*.csv
             ${{ env.ACP_CI_WORKSPACE }}/build/acceptance/**/*.log
             ${{ env.ACP_CI_WORKSPACE }}/docker/mvp-build.lock.json
+            ${{ env.ACP_CI_WORKSPACE }}/build/vnext-*/
           if-no-files-found: ignore

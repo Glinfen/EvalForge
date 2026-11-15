@@ -186,6 +186,41 @@ func (l *controlLifecycleV2) Stop(context.Context, runner.ExecutionV2) (bool, er
 }
 func (*controlLifecycleV2) Remove(context.Context, runner.ExecutionV2) error { return nil }
 
+func TestV2StopTimestampFollowsConfirmation(t *testing.T) {
+	e := newExecutionEnvV2(t)
+	e.claim(t)
+	if err := store.New(e.s.Pool).RequestCancellation(e.ctx, e.e.Attempt.ID); err != nil {
+		t.Fatal(err)
+	}
+	var observed time.Time
+	stop := func(ctx context.Context, _ runner.ExecutionV2) (runner.ObservationV2, error) {
+		time.Sleep(50 * time.Millisecond)
+		err := e.s.Pool.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&observed)
+		return runner.ObservationV2{State: "stopped"}, err
+	}
+	var first time.Time
+	for i := 0; i < 2; i++ {
+		if err := e.s.GuardExecutionV2(e.ctx, e.e, runner.ControlStop, stop); err != nil {
+			t.Fatal(err)
+		}
+		var requested, stopped time.Time
+		err := e.s.Pool.QueryRow(e.ctx, `SELECT a.cancel_requested_at,s.resources_stopped_at FROM attempts a
+ JOIN execution_sessions s ON s.owner_kind='attempt' AND s.owner_id=a.id WHERE a.id=$1`, e.e.Attempt.ID).Scan(&requested, &stopped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if observed.Before(requested) || stopped.Before(observed) {
+				t.Fatalf("stop proof out of order: requested=%s observed=%s recorded=%s", requested, observed, stopped)
+			}
+			t.Logf("cancel to observation %s, cancel to recorded stop %s", observed.Sub(requested), stopped.Sub(requested))
+			first = stopped
+		} else if !stopped.Equal(first) {
+			t.Fatalf("repeated confirmation changed %s to %s", first, stopped)
+		}
+	}
+}
+
 func TestV2ReconcileControllerInterruption(t *testing.T) {
 	for _, name := range []string{"shutdown", "wrapped_cancel", "wrapped_deadline", "cleanup_fault"} {
 		t.Run(name, func(t *testing.T) {

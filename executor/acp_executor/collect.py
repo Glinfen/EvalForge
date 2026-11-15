@@ -232,8 +232,11 @@ def reconvert(root: Path, run, destination: str) -> dict:
     item = {"artifact": {"artifact_id": identity, "owner": run.owner.model_dump(), "role": "atif",
         "path": "published/" + identity, "size": len(data), "sha256": checksum, "state": "staged", "redaction_version": REDACTION},
         "source_path": path.relative_to(root).as_posix(), "name": "trajectory"}
-    value = {**old, "converter_revision": CONVERTER, "atif_schema": trajectory["schema_version"],
-        "coverage": "gapped" if old["reasons"] else coverage, "trace_artifact_id": identity,
+    # A new successful conversion resolves only conversion errors. Native
+    # truncation, invalid records and quota boundaries belong to the sources.
+    reasons = [r for r in old["reasons"] if r != "conversion_failed"]
+    value = {**old, "converter_revision": CONVERTER, "atif_schema": trajectory["schema_version"], "reasons": reasons,
+        "coverage": "gapped" if reasons else coverage, "trace_artifact_id": identity,
         "artifacts": [a for a in old["artifacts"] if a["artifact"]["role"] not in {"atif", "trace_manifest"}] + [item]}
     closed_write(root / "shared" / destination, canonical_json(value))
     return value

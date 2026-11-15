@@ -49,10 +49,13 @@ func AppendTraceBatch(ctx context.Context, pool *pgxpool.Pool, b domain.TraceBat
 		return out, ErrTraceBatch
 	}
 	size := 0
+	canonical := make([]string, len(b.Events))
 	for n, e := range b.Events {
-		if e.AttemptID != b.AttemptID || e.SourceID != b.SourceID || ValidateTraceEvent(e) != nil {
+		raw, validationErr := validatedTracePayload(e)
+		if e.AttemptID != b.AttemptID || e.SourceID != b.SourceID || validationErr != nil {
 			return out, &InvalidTraceEventError{Index: n}
 		}
+		canonical[n] = string(raw)
 		encoded, _ := json.Marshal(e)
 		size += len(encoded)
 	}
@@ -87,37 +90,11 @@ func AppendTraceBatch(ctx context.Context, pool *pgxpool.Pool, b domain.TraceBat
 	if !fresh && b.StartOffset < offset && b.EndOffset > offset {
 		return out, ErrTraceOffsetAdvanced
 	}
-	for n, e := range b.Events {
-		var hash string
-		err = tx.QueryRow(ctx, `SELECT sha256 FROM trace_events WHERE attempt_id=$1 AND source_id=$2 AND source_seq=$3`, b.AttemptID, b.SourceID, e.SourceSeq).Scan(&hash)
-		if err == nil {
-			if hash != e.SHA256 {
-				return out, ErrTraceConflict
-			}
-			out.Duplicates++
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return out, err
-		} else {
-			if !fresh && b.EndOffset <= offset {
-				return out, ErrTraceConflict
-			}
-			if _, err = tx.Exec(ctx, `INSERT INTO trace_events(attempt_id,source_id,source_seq,ingest_seq,sha256,payload) VALUES($1,$2,$3,$4,$5,$6)`, b.AttemptID, b.SourceID, e.SourceSeq, next, e.SHA256, e.Payload); err != nil {
-				if traceDataError(err) {
-					return out, &InvalidTraceEventError{Index: n}
-				}
-				return out, err
-			}
-			next++
-			out.Inserted++
-		}
-		canonical, _ := domain.CanonicalJSON(e.Payload)
-		if _, err = tx.Exec(ctx, `INSERT INTO trace_event_payloads(attempt_id,source_id,source_seq,canonical_payload) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, b.AttemptID, b.SourceID, e.SourceSeq, string(canonical)); err != nil {
-			if traceDataError(err) {
-				return out, &InvalidTraceEventError{Index: n}
-			}
-			return out, err
-		}
+	out, err = writeTraceEvents(ctx, tx, b, canonical, next, fresh || b.EndOffset > offset)
+	if err != nil {
+		return out, err
 	}
+	next += int64(out.Inserted)
 	if fresh || missing || b.EndOffset > offset {
 		_, err = tx.Exec(ctx, `INSERT INTO trace_offsets(attempt_id,source_id,file_identity,byte_offset,prefix_sha256) VALUES($1,$2,$3,$4,$5) ON CONFLICT(attempt_id,source_id) DO UPDATE SET byte_offset=EXCLUDED.byte_offset,prefix_sha256=EXCLUDED.prefix_sha256,file_identity=EXCLUDED.file_identity`, b.AttemptID, b.SourceID, b.Identity, b.EndOffset, b.PrefixSHA256)
 		if err != nil {
@@ -136,18 +113,89 @@ func AppendTraceBatch(ctx context.Context, pool *pgxpool.Pool, b domain.TraceBat
 	return out, nil
 }
 
+func writeTraceEvents(ctx context.Context, tx pgx.Tx, b domain.TraceBatch, canonical []string, next int64, allowNew bool) (out domain.TraceAppend, err error) {
+	if allowNew && len(b.Events) > 1 {
+		// The stream lock reserves the cursor range. A replay or invalid event
+		// rolls back the COPY before the ordered path checks individual rows.
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return out, err
+		}
+		_, err = sp.CopyFrom(ctx, pgx.Identifier{"trace_events"},
+			[]string{"attempt_id", "source_id", "source_seq", "ingest_seq", "sha256", "canonical_payload"},
+			pgx.CopyFromSlice(len(b.Events), func(i int) ([]any, error) {
+				e := b.Events[i]
+				return []any{b.AttemptID, b.SourceID, e.SourceSeq, next + int64(i), e.SHA256, canonical[i]}, nil
+			}))
+		if err == nil {
+			if err = sp.Commit(ctx); err != nil {
+				return out, err
+			}
+			out.Inserted = len(b.Events)
+			return out, nil
+		}
+		var pgErr *pgconn.PgError
+		if !traceDataError(err) && !(errors.As(err, &pgErr) && pgErr.Code == "23505") {
+			return out, err
+		}
+		if err = sp.Rollback(ctx); err != nil {
+			return out, err
+		}
+	}
+	for n, e := range b.Events {
+		var hash string
+		var missingOriginal bool
+		err = tx.QueryRow(ctx, `SELECT sha256,original IS NULL FROM trace_event_evidence WHERE attempt_id=$1 AND source_id=$2 AND source_seq=$3`, b.AttemptID, b.SourceID, e.SourceSeq).Scan(&hash, &missingOriginal)
+		if err == nil {
+			if hash != e.SHA256 {
+				return out, ErrTraceConflict
+			}
+			if missingOriginal {
+				// Restore only authenticated source bytes for a pre-schema-10 row.
+				if _, err = tx.Exec(ctx, `INSERT INTO trace_event_payloads(attempt_id,source_id,source_seq,canonical_payload) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, b.AttemptID, b.SourceID, e.SourceSeq, canonical[n]); err != nil {
+					if traceDataError(err) {
+						return out, &InvalidTraceEventError{Index: n}
+					}
+					return out, err
+				}
+			}
+			out.Duplicates++
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return out, err
+		} else {
+			if !allowNew {
+				return out, ErrTraceConflict
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO trace_events(attempt_id,source_id,source_seq,ingest_seq,sha256,canonical_payload) VALUES($1,$2,$3,$4,$5,$6)`, b.AttemptID, b.SourceID, e.SourceSeq, next, e.SHA256, canonical[n]); err != nil {
+				if traceDataError(err) {
+					return out, &InvalidTraceEventError{Index: n}
+				}
+				return out, err
+			}
+			next++
+			out.Inserted++
+		}
+	}
+	return out, nil
+}
+
 // ValidateTraceEvent lets the file reader commit a valid prefix before an event
 // which cannot be stored. AppendTraceBatch repeats the check for every producer.
 func ValidateTraceEvent(e domain.TraceEvent) error {
+	_, err := validatedTracePayload(e)
+	return err
+}
+
+func validatedTracePayload(e domain.TraceEvent) ([]byte, error) {
 	raw, err := domain.CanonicalJSON(e.Payload)
 	var obj map[string]json.RawMessage
 	if err != nil || json.Unmarshal(raw, &obj) != nil || obj == nil || e.SourceSeq < 0 || jsonbSize(raw) > domain.MaxTraceInlineBytes || domain.SHA256(raw) != e.SHA256 {
-		return ErrTraceBatch
+		return nil, ErrTraceBatch
 	}
 	if hasJSONNUL(raw) {
-		return ErrTraceBatch
+		return nil, ErrTraceBatch
 	}
-	return nil
+	return raw, nil
 }
 
 func hasJSONNUL(raw []byte) bool {
@@ -195,7 +243,7 @@ func validSource(s string) bool {
 // never by guessing the spelling which JSONB already discarded.
 func (s *Store) TracePayloadsMissing(ctx context.Context, id, source string) (bool, error) {
 	var missing bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trace_events e LEFT JOIN trace_event_payloads p USING(attempt_id,source_id,source_seq) WHERE e.attempt_id=$1 AND e.source_id=$2 AND p.attempt_id IS NULL)`, id, source).Scan(&missing)
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trace_events e WHERE attempt_id=$1 AND source_id=$2 AND canonical_payload IS NULL AND NOT EXISTS(SELECT 1 FROM trace_event_payloads p WHERE (p.attempt_id,p.source_id,p.source_seq)=(e.attempt_id,e.source_id,e.source_seq)))`, id, source).Scan(&missing)
 	return missing, err
 }
 func (s *Store) TraceOffsets(ctx context.Context, id string) ([]domain.TraceOffset, error) {
@@ -222,6 +270,11 @@ func (s *Store) TraceProblem(ctx context.Context, id, source, identity, problem 
 	_, err = s.db.Exec(ctx, `INSERT INTO trace_offsets(attempt_id,source_id,file_identity,byte_offset,problem) VALUES($1,$2,$3,0,$4) ON CONFLICT(attempt_id,source_id) DO UPDATE SET problem=CASE WHEN trace_offsets.problem IN ('replaced','integrity_conflict') THEN trace_offsets.problem ELSE EXCLUDED.problem END`, id, source, identity, problem)
 	return err
 }
+
+// TraceEventPageSQL is also used to capture the production cursor plan in tracebench.
+const TraceEventPageSQL = `SELECT attempt_id,source_id,source_seq,ingest_seq,sha256,COALESCE(original,legacy_payload::text),original IS NOT NULL
+ FROM trace_event_evidence WHERE attempt_id=$1 AND ingest_seq>$2 ORDER BY ingest_seq LIMIT $3`
+
 func (s *Store) TraceEvents(ctx context.Context, id string, after int64, limit int) (out domain.TracePage, err error) {
 	start := time.Now()
 	defer func() { observability.Default.TraceQuery.Observe(time.Since(start).Seconds()) }()
@@ -236,14 +289,15 @@ func (s *Store) TraceEvents(ctx context.Context, id string, after int64, limit i
 	if !found {
 		return out, pgx.ErrNoRows
 	}
-	rows, err := s.db.Query(ctx, `SELECT e.attempt_id,e.source_id,e.source_seq,e.ingest_seq,e.sha256,COALESCE(p.canonical_payload,e.payload::text) FROM trace_events e LEFT JOIN trace_event_payloads p USING(attempt_id,source_id,source_seq) WHERE e.attempt_id=$1 AND e.ingest_seq>$2 ORDER BY e.ingest_seq LIMIT $3`, id, after, limit+1)
+	rows, err := s.db.Query(ctx, TraceEventPageSQL, id, after, limit+1)
 	if err != nil {
 		return out, err
 	}
 	bytes := 0
 	for rows.Next() {
 		var e domain.TraceEvent
-		if err = rows.Scan(&e.AttemptID, &e.SourceID, &e.SourceSeq, &e.IngestSeq, &e.SHA256, &e.Payload); err != nil {
+		var hasOriginal bool
+		if err = rows.Scan(&e.AttemptID, &e.SourceID, &e.SourceSeq, &e.IngestSeq, &e.SHA256, &e.Payload, &hasOriginal); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -252,12 +306,15 @@ func (s *Store) TraceEvents(ctx context.Context, id string, after int64, limit i
 			out.HasMore = true
 			break
 		}
-		canonical, canonicalErr := domain.CanonicalJSON(e.Payload)
-		if canonicalErr != nil || domain.SHA256(canonical) != e.SHA256 {
+		// New rows already contain the exact immutable bytes hashed at ingest.
+		// Legacy JSONB projections still need normalization before verification.
+		if !hasOriginal {
+			e.Payload, err = domain.CanonicalJSON(e.Payload)
+		}
+		if err != nil || domain.SHA256(e.Payload) != e.SHA256 {
 			rows.Close()
 			return out, ErrTracePayloadUnavailable
 		}
-		e.Payload = canonical
 		bytes += n
 		out.Items = append(out.Items, e)
 		out.NextCursor = e.IngestSeq
@@ -417,22 +474,36 @@ func (s *Store) CollectionView(ctx context.Context, id string) (state, coverage 
 	err = s.db.QueryRow(ctx, `SELECT state,completeness FROM trace_collections WHERE attempt_id=$1`, id).Scan(&state, &coverage)
 	return
 }
-func (s *Store) TraceRevisions(ctx context.Context, id string) ([]domain.TraceRevision, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,attempt_id,native_manifest_sha256,converter_revision,atif_schema,artifact_id,artifact_sha256,coverage FROM trace_revisions WHERE attempt_id=$1 ORDER BY created_at,id LIMIT 100`, id)
+func (s *Store) TraceRevisions(ctx context.Context, id, include string) ([]domain.ListedTraceRevision, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id,attempt_id,native_manifest_sha256,converter_revision,atif_schema,artifact_id,artifact_sha256,coverage,is_current
+		FROM (
+			SELECT r.*, r.id IS NOT DISTINCT FROM c.trace_revision_id AS is_current
+			FROM trace_revisions r LEFT JOIN trace_collections c ON c.attempt_id=r.attempt_id
+			WHERE r.attempt_id=$1
+			ORDER BY (r.id IS NOT DISTINCT FROM c.trace_revision_id OR r.id IS NOT DISTINCT FROM NULLIF($2,'')::uuid) DESC,
+			         r.created_at DESC,r.id DESC
+			LIMIT 100
+		) recent ORDER BY created_at,id`, id, include)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []domain.TraceRevision{}
+	out := []domain.ListedTraceRevision{}
 	for rows.Next() {
-		var r domain.TraceRevision
-		if err = rows.Scan(&r.ID, &r.AttemptID, &r.NativeManifestSHA256, &r.ConverterRevision, &r.ATIFSchema, &r.ArtifactID, &r.ArtifactSHA256, &r.Coverage); err != nil {
+		var r domain.ListedTraceRevision
+		if err = rows.Scan(&r.ID, &r.AttemptID, &r.NativeManifestSHA256, &r.ConverterRevision, &r.ATIFSchema, &r.ArtifactID, &r.ArtifactSHA256, &r.Coverage, &r.Current); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
 }
+func (s *Store) TraceNode(ctx context.Context, trace, key string) (n domain.TraceNode, err error) {
+	err = s.db.QueryRow(ctx, `SELECT node_key,node_order,target_kind,target_ref,step_id,is_error FROM trace_nodes WHERE trace_revision_id=$1 AND node_key=$2`, trace, key).Scan(&n.NodeKey, &n.NodeOrder, &n.TargetKind, &n.TargetRef, &n.StepID, &n.Error)
+	return
+}
+
 func (s *Store) TraceNodes(ctx context.Context, id string, after int64, limit int, kind string, step int64, onlyErrors bool) ([]domain.TraceNode, error) {
 	start := time.Now()
 	defer func() { observability.Default.TraceQuery.Observe(time.Since(start).Seconds()) }()

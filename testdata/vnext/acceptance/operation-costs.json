@@ -1,0 +1,18 @@
+{
+  "agent": {
+    "known_cost_usd": "0.1", "known_units": 1, "unknown_units": 0,
+    "coverage_state": "complete", "n_total": 1, "n_complete": 1
+  },
+  "deterministic_verification": {
+    "known_cost_usd": "0", "known_units": 0, "unknown_units": null,
+    "coverage_state": "unknown", "n_total": 2, "n_complete": 0
+  },
+  "model_judge": {
+    "known_cost_usd": "0", "known_units": 0, "unknown_units": 0,
+    "coverage_state": "complete", "n_total": 0, "n_complete": 0
+  },
+  "analysis": {
+    "known_cost_usd": "0", "known_units": 0, "unknown_units": 0,
+    "coverage_state": "complete", "n_total": 0, "n_complete": 0
+  }
+}

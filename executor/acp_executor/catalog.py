@@ -2,6 +2,7 @@
 import hashlib
 import importlib.metadata
 import inspect
+import json
 from pathlib import Path
 import tomllib
 from urllib.parse import urlsplit
@@ -16,6 +17,28 @@ AGENTS = {
     "codex": ("0.157.1", "acp-codex-1"),
     "patchloop": ("0.1.0", "acp-patchloop-9b0db124ab79-1"),
 }
+
+
+def load_provider_bindings(path: Path) -> dict:
+    """Read a reviewed JSON catalog or build one from a native PatchLoop TOML."""
+    raw = path.read_text(encoding="utf-8-sig")
+    if raw.lstrip().startswith("{"):
+        bindings = json.loads(raw)
+        if set(bindings) != {"schema_version", "providers"} or bindings["schema_version"] != 1:
+            raise ValueError("invalid provider binding catalog")
+        return bindings
+
+    native = tomllib.loads(raw)
+    name = native["default_profile"]
+    if native["schema_version"] != 1 or set(native["profiles"]) != {name}:
+        raise ValueError("expected a single frozen provider profile")
+    provider = native["profiles"][name]
+    models = {model: {"reasoning_efforts": [settings["generation"]["reasoning_effort"]]}
+              for model, settings in provider["models"].items()}
+    return {"schema_version": 1, "providers": {name: {
+        "base_url": provider["base_url"], "credential_env": provider["credential_env"],
+        "models": models, "patchloop_toml": raw,
+    }}}
 
 
 def binding_for(config, bindings):
@@ -44,13 +67,18 @@ def binding_for(config, bindings):
     return binding
 
 
+def registered_agent(kind, agent_version, adapter):
+    return ((agent_version, adapter) == AGENTS.get(kind)
+            or (kind, agent_version, adapter) == ("patchloop", "0.1.0", "acp-patchloop-eval-1"))
+
+
 def validate_versions(run):
     c = run.snapshot.config
     if (run.snapshot.source_kind != "real" or c.agent_kind not in AGENTS
             or c.capabilities.live_trace or c.capabilities.resume or not c.capabilities.native_trace
             or not c.capabilities.structured_output
             or run.required_versions.harbor != HARBOR_VERSION
-            or (run.required_versions.agent, run.required_versions.adapter) != AGENTS[c.agent_kind]
+            or not registered_agent(c.agent_kind, run.required_versions.agent, run.required_versions.adapter)
             or importlib.metadata.version("harbor") != HARBOR_VERSION):
         raise ValueError("agent adapter/version is not registered")
     if c.agent_kind == "codex":

@@ -1,4 +1,4 @@
-// Package observability owns the shared registry. Export binding is TASK-13.
+// Package observability owns the process registry and its optional private export.
 package observability
 
 import "github.com/prometheus/client_golang/prometheus"

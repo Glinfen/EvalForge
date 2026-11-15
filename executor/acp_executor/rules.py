@@ -6,7 +6,7 @@ import math
 from jsonschema import Draft202012Validator, Draft7Validator
 from referencing import Registry
 
-REVISION = "acp-rules-2"
+REVISION = "acp-rules-4"
 METRICS = ["tool.call_count", "tool.observed_call_count", "tool.blocked_count",
            "tool.execution_success", "tool.argument_schema_valid",
            "latency.queue_ms", "latency.setup_ms", "latency.agent_ms", "latency.verifier_ms",
@@ -90,9 +90,23 @@ def usage(trajectory, complete):
     final = trajectory.get("final_metrics") or {}
     extra = final.get("extra") or {}
     children = trajectory.get("subagent_trajectories") or []
-    population_complete = complete
-    totals_known = all(counter(final.get(k)) for k in ("total_prompt_tokens", "total_completion_tokens"))
     scope = extra.get("usage_scope")
+    metadata = trajectory.get("extra") or {}
+    # A logical step may make more than one physical request on retry. A
+    # receipt revision settles those attempts individually while preserving steps.
+    attempts = metadata.get("physical_attempt_ids")
+    physical_count = metadata.get("physical_attempts")
+    closed_journal = (metadata.get("attempt_starts_verified") is True
+                      and isinstance(attempts, list) and bool(attempts)
+                      and all(isinstance(a, str) and a for a in attempts)
+                      and type(physical_count) is int and len(set(attempts)) == len(attempts) == physical_count)
+    # A missing tool observation leaves tool coverage open even when the stopped
+    # native process and its physical request ledger establish every charge.
+    population_complete = complete or (
+        metadata.get("source") == "PatchLoop stopped task journal" and metadata.get("termination") == "timeout"
+        and metadata.get("usage_complete") is True and not children and scope == "verified_request_delta"
+        and closed_journal and (metadata.get("receipt_bound") is True or physical_count == len(trajectory.get("steps", []))))
+    totals_known = all(counter(final.get(k)) for k in ("total_prompt_tokens", "total_completion_tokens"))
     # Supported adapters bind these totals to unique physical request deltas.
     if totals_known and scope in {"unique_response_delta", "verified_request_delta", "session_inclusive"}:
         if children and extra.get("includes_children") is not True:

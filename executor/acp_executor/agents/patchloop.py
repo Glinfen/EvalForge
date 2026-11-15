@@ -1,10 +1,13 @@
-"""Invoke PatchLoop's public CLI once; never resume or decide approvals here."""
+"""Run the frozen PatchLoop adapter selected by the profile."""
+import asyncio
 import base64
 import json
 import os
 import shlex
+import time
 
 from harbor.agents.base import BaseAgent
+from harbor.agents.installed.base import NonZeroAgentExitCodeError
 from harbor.agents.agent_auth_resolution import ModelConnectionSpec
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.trial.errors import AgentTimeoutError
@@ -12,11 +15,11 @@ from harbor.trial.errors import AgentTimeoutError
 from acp_executor.evidence import read_json
 
 
-class ApprovalRequired(RuntimeError):
+class ApprovalRequired(NonZeroAgentExitCodeError):
     pass
 
 
-class PatchLoopFailure(RuntimeError):
+class PatchLoopFailure(NonZeroAgentExitCodeError):
     pass
 
 
@@ -33,6 +36,7 @@ class PatchLoop(BaseAgent):
     def __init__(self, *, acp_config, acp_binding, acp_recipe, **kwargs):
         super().__init__(**kwargs)
         self.config, self.binding, self.recipe = acp_config, acp_binding, acp_recipe
+        self.attestation = None
 
     @staticmethod
     def name():
@@ -45,18 +49,55 @@ class PatchLoop(BaseAgent):
         return {"config": self.config, "binding": self.binding, "recipe": self.recipe}
 
     async def setup(self, environment):
-        result = await environment.exec(runtime_command("probe", self.request()), timeout_sec=20)
+        self.attestation = None
+        attestation = None
+        if self.config["versions"]["adapter"] == "acp-patchloop-eval-1":
+            from acp_executor.resources import Docker, check_resource
+            plan = environment.acp_plan
+            if environment.acp_role != "agent":
+                raise PatchLoopFailure("evaluation requires an owned agent container")
+            child = await asyncio.to_thread(Docker().inspect, "container", plan["names"]["container"])
+            if child is None or not child["State"]["Running"]:
+                raise PatchLoopFailure("evaluation container is unavailable")
+            check_resource(environment.acp_owner, plan, "container", child)
+            attestation = {"runner": "harbor", "hostname": child["Config"]["Hostname"],
+                           "execution": {"image": plan["image_id"], "repository": self.recipe["workspace"],
+                                         "trial_id": environment.acp_owner.owner_id}}
+        command = runtime_command("probe", {**self.request(), "attestation": attestation})
+        if attestation:
+            command = "test -r /opt/acp/patchloop_eval.py && " + command
+        result = await environment.exec(command, timeout_sec=20)
         if result.return_code:
             raise PatchLoopFailure("pinned PatchLoop/configuration check failed")
+        self.attestation = attestation
 
     async def run(self, instruction, environment, context):
-        request = {**self.request(), "instruction": instruction}
+        if self.config["versions"]["adapter"] == "acp-patchloop-eval-1" and not self.attestation:
+            raise PatchLoopFailure("evaluation requires a verified Harbor environment")
+        request = {**self.request(), "instruction": instruction, "attestation": self.attestation}
         name = self.config["credential_ref"]
         secret = os.environ.get(name)
         if not secret:
             raise PatchLoopFailure("registered credential is unavailable")
-        result = await environment.exec(runtime_command("patchloop", request),
-            env={name: secret}, timeout_sec=self.config["budget"]["agent_ms"] / 1000)
+        seconds = self.config["budget"]["agent_ms"] / 1000
+        if self.attestation:
+            # Both processes run on the same Linux Docker host. Charge launch
+            # against the same monotonic deadline, then let only evidence I/O finish.
+            request["agent_deadline_ns"] = time.monotonic_ns() + round(seconds * 1_000_000_000)
+            command = asyncio.create_task(environment.exec(runtime_command("patchloop", request),
+                env={name: secret}, timeout_sec=seconds + 15))
+            try:
+                result = await asyncio.shield(command)
+            except asyncio.CancelledError:
+                # Harbor fires AGENT_END and snapshots the workspace immediately
+                # after cancellation. Let the parent reap the already bounded child first.
+                try:
+                    await asyncio.wait_for(command, timeout=15)
+                except (TimeoutError, RuntimeError):
+                    pass
+                raise
+        else:
+            result = await environment.exec(runtime_command("patchloop", request), env={name: secret}, timeout_sec=seconds)
         report = read_json(self.logs_dir / "acp-result.json")
         context.metadata = {"session_id": report.get("session_id"), "exit_code": result.return_code}
         if report["category"] == "timeout":

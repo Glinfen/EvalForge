@@ -202,6 +202,41 @@ complete:
 	}
 }
 
+func TestTraceBatchMixedReplayKeepsContiguousCursors(t *testing.T) {
+	e := setup(t)
+	source := "mixed-replay"
+	appendBatch := func(b domain.TraceBatch) (domain.TraceAppend, error) {
+		return store.AppendTraceBatch(e.ctx, e.pool, b)
+	}
+	if _, err := appendBatch(batch(e.id, source, 0, 2, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// The new tail contains both a replay of an earlier batch and a duplicate
+	// of a new event in this batch. Neither consumes a second ingest cursor.
+	out, err := appendBatch(batch(e.id, source, 2, 6, 2, 0, 2, 3))
+	if err != nil || out.Inserted != 2 || out.Duplicates != 2 || out.NextCursor != 4 {
+		t.Fatalf("mixed replay: %+v %v", out, err)
+	}
+	conflict := batch(e.id, source, 6, 8, 4, 4)
+	conflict.Events[1].Payload = json.RawMessage(`{"conflict":true}`)
+	conflict.Events[1].SHA256 = domain.SHA256(conflict.Events[1].Payload)
+	if _, err = appendBatch(conflict); !errors.Is(err, store.ErrTraceConflict) {
+		t.Fatalf("same-batch conflict: %v", err)
+	}
+	if out, err = appendBatch(batch(e.id, source, 6, 8, 4, 5)); err != nil || out.Inserted != 2 || out.NextCursor != 6 {
+		t.Fatalf("append after rollback: %+v %v", out, err)
+	}
+	page, err := e.s.TraceEvents(e.ctx, e.id, 0, 10)
+	if err != nil || len(page.Items) != 6 {
+		t.Fatal(page, err)
+	}
+	for i, item := range page.Items {
+		if item.IngestSeq != int64(i+1) || item.SourceSeq != int64(i) || domain.SHA256(item.Payload) != item.SHA256 {
+			t.Fatal("wrong cursor, source identity or payload", item)
+		}
+	}
+}
+
 func event(id, source string, seq int64) []byte {
 	raw, _ := domain.CanonicalJSON(map[string]any{"schema": "acp.trace/1", "attempt_id": id, "source_id": source, "source_seq": seq, "kind": "tool", "payload": map[string]any{"content": "ok"}})
 	return append(raw, '\n')
@@ -244,17 +279,28 @@ func TestTraceBarrierLateCompletionAndImmutableRevisions(t *testing.T) {
 	if err != nil || coverage != "gapped" {
 		t.Fatal(coverage, err)
 	}
-	revisions, err := e.s.TraceRevisions(e.ctx, e.id)
+	revisions, err := e.s.TraceRevisions(e.ctx, e.id, "")
 	if err != nil || len(revisions) != 1 {
 		t.Fatal(revisions, err)
 	}
-	old := revisions[0]
+	old := revisions[0].TraceRevision
 	nodes, err := e.s.TraceNodes(e.ctx, old.ID, service.NodeQuery{Limit: 1})
 	if err != nil || !nodes.HasMore || len(nodes.Items) != 1 {
 		t.Fatal(nodes, err)
 	}
 	if _, err = e.s.TraceNodes(e.ctx, old.ID, service.NodeQuery{Limit: 1, Cursor: nodes.NextCursor, Kind: "tool_call"}); err == nil {
 		t.Fatal("cross-filter cursor accepted")
+	}
+	next, err := e.s.TraceNodes(e.ctx, old.ID, service.NodeQuery{Limit: 1, Cursor: nodes.NextCursor})
+	if err != nil || len(next.Items) != 1 {
+		t.Fatal(next, err)
+	}
+	found, err := e.s.TraceNode(e.ctx, old.ID, next.Items[0].NodeKey)
+	if err != nil || found.NodeOrder != next.Items[0].NodeOrder || found.NodeKey != next.Items[0].NodeKey {
+		t.Fatal(found, err)
+	}
+	if _, err = e.s.TraceNode(e.ctx, uuid.NewString(), found.NodeKey); err == nil {
+		t.Fatal("node resolved outside its revision")
 	}
 	// Use the existing score contract and DB binding, without implementing a
 	// scorer. This fixed missing measurement must keep its old revision target.
@@ -284,8 +330,8 @@ func TestTraceBarrierLateCompletionAndImmutableRevisions(t *testing.T) {
 	if _, _, err = importer.ImportManifest(e.ctx, e.id, "shared/converted.json"); err != nil {
 		t.Fatal(err)
 	}
-	revisions, err = e.s.TraceRevisions(e.ctx, e.id)
-	if err != nil || len(revisions) != 3 || revisions[0] != old {
+	revisions, err = e.s.TraceRevisions(e.ctx, e.id, "")
+	if err != nil || len(revisions) != 3 || revisions[0].TraceRevision != old {
 		t.Fatal(revisions, err)
 	}
 	oldNodes, err := e.s.TraceNodes(e.ctx, old.ID, service.NodeQuery{Limit: 100})
@@ -518,7 +564,7 @@ func TestTraceCrashWithoutManifestSealsPartial(t *testing.T) {
 					t.Fatalf("bad recovered boundary: %+v", page.Sources)
 				}
 			}
-			revisions, err := e.s.TraceRevisions(e.ctx, e.id)
+			revisions, err := e.s.TraceRevisions(e.ctx, e.id, "")
 			if err != nil || len(revisions) != 1 || revisions[0].ATIFSchema != "unavailable" {
 				t.Fatal(revisions, err)
 			}
@@ -733,7 +779,7 @@ func TestTraceOldRevisionReplayKeepsLatestCollection(t *testing.T) {
 	if _, _, err := i.ImportClosed(e.ctx, e.id); err != nil {
 		t.Fatal(err)
 	}
-	revisions, err := e.s.TraceRevisions(e.ctx, e.id)
+	revisions, err := e.s.TraceRevisions(e.ctx, e.id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,7 +788,7 @@ func TestTraceOldRevisionReplayKeepsLatestCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("revision_count=%d latest_revision=%+v collection=%s/%s", len(revisions), revisions[len(revisions)-1], state, coverage)
-	if len(revisions) != 2 || revisions[1].Coverage != "complete" || state != "complete" || coverage != "complete" {
+	if len(revisions) != 2 || revisions[0].Current || !revisions[1].Current || revisions[1].Coverage != "complete" || state != "complete" || coverage != "complete" {
 		t.Fatal("replaying old revision downgraded the latest collection view")
 	}
 	if err = store.New(e.pool).CollectionStatus(e.ctx, e.id, "error", "gapped", "temporary_error"); err != nil {
@@ -754,6 +800,17 @@ func TestTraceOldRevisionReplayKeepsLatestCollection(t *testing.T) {
 	state, coverage, err = store.New(e.pool).CollectionView(e.ctx, e.id)
 	if err != nil || state != "complete" || coverage != "complete" {
 		t.Fatal("current revision replay did not restore its view", state, coverage, err)
+	}
+	// The collection pointer and a pinned historical link must survive the list cap.
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO trace_revisions(id,attempt_id,native_manifest_sha256,converter_revision,atif_schema,artifact_id,artifact_sha256,coverage,source_manifest,created_at)
+		SELECT gen_random_uuid(),attempt_id,native_manifest_sha256,'test-' || n,atif_schema,artifact_id,artifact_sha256,coverage,source_manifest,clock_timestamp()
+		FROM trace_revisions CROSS JOIN generate_series(1,101) n WHERE id=$1`, revisions[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := e.s.TraceRevisions(e.ctx, e.id, revisions[0].ID)
+	if err != nil || len(history) != 100 || history[0].ID != revisions[0].ID || history[1].ID != revisions[1].ID || !history[1].Current {
+		t.Fatal("bounded history lost the pinned or current revision", err)
 	}
 }
 
@@ -789,7 +846,7 @@ func TestTraceNodeErrorsSeparateInvalidDataFromDatabaseFailure(t *testing.T) {
 				if err == nil || errors.Is(err, store.ErrTraceBatch) != (fault != "database") {
 					t.Fatal("incorrect data/database error classification", err)
 				}
-				revisions, err := e.s.TraceRevisions(e.ctx, e.id)
+				revisions, err := e.s.TraceRevisions(e.ctx, e.id, "")
 				if err != nil || len(revisions) != 0 {
 					t.Fatal("failed node transaction published a revision", revisions, err)
 				}

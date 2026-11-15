@@ -17,7 +17,7 @@ import uuid
 
 from acp_executor.evidence import atomic_json, claim, digest, read_json
 from acp_executor.identity import Owner, fixed_image
-from acp_executor.resources import (Docker, DockerError, OwnershipError, cleanup, inventory,
+from acp_executor.resources import (Docker, DockerError, InventoryChanged, OwnershipError, cleanup, inventory,
                                     load_plans, remove_stopped, stop_container, stopped, unresolved)
 
 
@@ -185,7 +185,11 @@ def validate_plan(request, root, owner, plan):
 def validated_plans(request, root, owner):
     plans = load_plans(root)
     for plan in plans:
-        validate_plan(request, root, owner, plan)
+        try:
+            validate_plan(request, root, owner, plan)
+        except OwnershipError as exc:
+            exc.resource = ("intent", digest(plan))
+            raise
     return plans
 
 
@@ -225,12 +229,59 @@ def stop_children(request, root, owner, docker):
 
 
 def observe(request, root, owner, docker):
-    if not (root / "control" / "supervisor.json").exists():
-        # Check labels even without local intents; a lost spool is not absence.
-        rows = inventory(docker, owner, [])
-        return {"state": "absent", "resources": [], "unresolved": []}
-    plans = validated_plans(request, root, owner)
-    rows = inventory(docker, owner, plans)
+    def read_plans():
+        return validated_plans(request, root, owner) if (root / "control/supervisor.json").exists() else []
+
+    previous_conflict = None
+    state, reason, phase = "inspection_pending", "inventory_changed", "docker_inventory"
+    for _ in range(2):
+        phase = "intent_read"
+        try:
+            plans = read_plans()
+            phase = "docker_inventory"
+            rows = inventory(docker, owner, plans, live=True)
+            phase = "intent_recheck"
+            if plans != read_plans():
+                previous_conflict = None
+                continue
+        except OwnershipError as exc:
+            stamp = None
+            if phase == "docker_inventory":
+                try:
+                    stable = plans == read_plans()
+                except OwnershipError:
+                    stable = False
+                if not stable:
+                    previous_conflict = None
+                    continue
+                stamp = digest(plans)
+            # Invalid intent content carries its own digest; daemon conflicts
+            # additionally require a stable intent digest bracketing both passes.
+            conflict = (str(exc), exc.resource, stamp)
+            if conflict == previous_conflict:
+                state, reason = "cleanup_required", str(exc).replace(" ", "_")
+                break
+            previous_conflict = conflict
+            continue
+        except InventoryChanged:
+            previous_conflict = None
+            continue
+        except DockerError:
+            reason = "docker_inspection_unavailable"
+            break
+        if not plans:
+            return {"state": "absent", "resources": [], "unresolved": []}
+        return observed_state(owner, plans, rows)
+    # Store only fixed diagnostic codes. A pass never persists a partial inventory.
+    result = {"state": state, "resources": [], "unresolved": [reason]}
+    diagnostic = {**result, "phase": phase, "at": datetime.now(timezone.utc).isoformat()}
+    if previous_conflict and state == "cleanup_required":
+        diagnostic["resource_fingerprint"] = digest(previous_conflict[1])
+    atomic_json(root / "evidence/last-inspection-error.json", diagnostic)
+    return result
+
+
+def observed_state(owner, plans, rows):
     pending = unresolved(plans, rows)
     resources = []
     for row in rows:
@@ -342,7 +393,7 @@ def operate(request, docker=None):
             remove_stopped(root, docker, owner)
         return {"state": "removed", "resources": [], "unresolved": []}
     result = observe(request, root, owner, docker)
-    if action == "stop":
+    if action == "stop" and result["state"] not in {"inspection_pending", "cleanup_required"} and not result["unresolved"]:
         result["state"] = "stopped"
     return result
 

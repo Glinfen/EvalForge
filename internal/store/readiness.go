@@ -64,6 +64,25 @@ func (s *Store) Evaluators(ctx context.Context) ([]domain.EvaluatorRevision, err
 	}
 	return out, rows.Err()
 }
+// RegisteredRules returns the newest supported implementation for a frozen image.
+func (s *Store) RegisteredRules(ctx context.Context, current domain.EvaluatorRevision, supportedHashes []string) (domain.EvaluatorRevision, error) {
+	var id string
+	err := s.db.QueryRow(ctx, `SELECT id FROM evaluator_revisions
+		WHERE image=$1 AND name=$2 AND code_sha256=ANY($3::text[]) AND network=false AND uses_model=false
+		ORDER BY array_position($3::text[], code_sha256::text), (requirements ? 'atif_versions') DESC, revision DESC LIMIT 1`,
+		current.Image, current.Name, supportedHashes).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return current, nil
+	}
+	if err != nil {
+		return current, err
+	}
+	registered, err := s.Evaluator(ctx, id)
+	if err != nil || registered.CodeSHA256 != current.CodeSHA256 {
+		return registered, err
+	}
+	return current, nil
+}
 func (s *Store) Preparation(ctx context.Context, p domain.ProfileV2) (*domain.Preparation, error) {
 	var prep domain.Preparation
 	var raw []byte

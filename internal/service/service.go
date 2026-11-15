@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"agentcontrolplane/internal/config"
 	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/runner"
 	"agentcontrolplane/internal/store"
@@ -25,6 +26,16 @@ type Service struct {
 	AcceptanceMode           bool
 	AcceptanceManifest       *domain.AcceptancePlan
 	AcceptanceManifestSHA256 string
+	V2SubmissionsDisabled    bool
+}
+
+func New(c config.Config, pool *pgxpool.Pool) *Service {
+	return &Service{
+		Pool: pool, DataRoot: c.DataRoot, DeploymentID: c.DeploymentID,
+		RealRunsEnabled: c.RealRunsEnabled, V2SubmissionsDisabled: !c.V2SubmissionsEnabled,
+		AcceptanceMode: c.AcceptanceMode, AcceptanceManifest: c.AcceptanceManifest,
+		AcceptanceManifestSHA256: c.AcceptanceManifestSHA256,
+	}
 }
 
 func (s *Service) deployment() string {

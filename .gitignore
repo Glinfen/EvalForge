@@ -1,4 +1,4 @@
-# Local instructions and development documents.
+# Local agent instructions, design notes and delivery records.
 AGENTS.md
 /docs/
 
@@ -9,7 +9,7 @@ AGENTS.md
 # Local secrets must not enter version control.
 .env
 .env.*
-!.env.example
+!/.env.example
 
 # Generated builds, verification records and runtime data.
 build/
@@ -21,9 +21,11 @@ dist/
 /outputs/
 /artifacts/
 /backups/
+/source-manifest.json
 /docker/*build.lock.json
 *.log
 *.dump
+*.pgdump
 *.exe
 *.test
 /coverage*
@@ -40,3 +42,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# Frontend dependencies and browser evidence.
+node_modules/
+test-results/
+playwright-report/
+*.tsbuildinfo

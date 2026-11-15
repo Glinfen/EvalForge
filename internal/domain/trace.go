@@ -51,6 +51,10 @@ type TraceRevision struct {
 	ArtifactSHA256       string `json:"artifact_sha256"`
 	Coverage             string `json:"coverage"`
 }
+type ListedTraceRevision struct {
+	TraceRevision
+	Current bool `json:"current"`
+}
 
 // Source IDs include an explicit epoch. A replaced/truncated file must never
 // reuse an old ID; ingest cursors describe reception order, not event time.

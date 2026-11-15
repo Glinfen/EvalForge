@@ -42,7 +42,7 @@ func newBadCaseFixture(t *testing.T) *badCaseFixture {
 	}
 	finishAssessmentRule(t, e, "0.10")
 	assessment := assessmentReport(t, e, "case-assessment", assessmentInput(t, e))
-	traces, err := e.s.TraceRevisions(e.ctx, e.e.Attempt.ID)
+	traces, err := e.s.TraceRevisions(e.ctx, e.e.Attempt.ID, "")
 	if err != nil || len(traces) != 1 {
 		t.Fatal(traces, err)
 	}
@@ -55,7 +55,7 @@ func newBadCaseFixture(t *testing.T) *badCaseFixture {
 		t.Fatal(grade, err)
 	}
 	in := service.BadCaseInput{AttemptID: e.e.Attempt.ID, AssessmentID: assessment.ID, TraceRevisionID: traces[0].ID, NodeKey: nodes.Items[0].NodeKey, ScoreID: grade.Scores[0].ID, Category: "agent_behavior", Notes: "观察到的工具行为需要人工确认"}
-	return &badCaseFixture{e: e, in: in, partialID: partial.ID, trace: traces[0]}
+	return &badCaseFixture{e: e, in: in, partialID: partial.ID, trace: traces[0].TraceRevision}
 }
 func createBadCase(t *testing.T, f *badCaseFixture, key string) service.BadCaseCreated {
 	t.Helper()
@@ -453,7 +453,7 @@ func TestBadCaseStepScoreAndCanonicalEventEvidence(t *testing.T) {
 	in.TraceRevisionID, in.NodeKey = target.TraceRevisionID, strings.Repeat("f", 64)
 	_, err = e.s.CreateBadCase(e.ctx, "wrong-step", in)
 	badCaseStatus(t, err, 422)
-	// Numeric spelling is preserved in the receipt table, unlike JSONB.
+	// The original numeric spelling is part of the signed event evidence.
 	payload := json.RawMessage(`{"n":1e+06,"type":"fixture"}`)
 	hash := domain.SHA256(payload)
 	appended, err := store.AppendTraceBatch(e.ctx, e.s.Pool, domain.TraceBatch{AttemptID: e.e.Attempt.ID, SourceID: "badcase:1", Identity: "fixed", EndOffset: int64(len(payload)), PrefixSHA256: hash, Events: []domain.TraceEvent{{AttemptID: e.e.Attempt.ID, SourceID: "badcase:1", SourceSeq: 1, SHA256: hash, Payload: payload}}})

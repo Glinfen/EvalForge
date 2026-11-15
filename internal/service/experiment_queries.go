@@ -122,6 +122,8 @@ func (s *Service) Experiments(ctx context.Context, in PageInput) (ExperimentPage
 
 type AttemptV2View struct {
 	ID                string              `json:"id"`
+	CaseID            string              `json:"case_id"`
+	ProfileID         string              `json:"profile_id"`
 	SampleID          string              `json:"sample_id"`
 	ExperimentID      string              `json:"experiment_id"`
 	Ordinal           int                 `json:"ordinal"`
@@ -157,12 +159,19 @@ func readAttemptV2(ctx context.Context, st *store.Store, a domain.Attempt) (Atte
 		return AttemptV2View{}, err
 	}
 	v := AttemptV2View{ID: a.ID, SampleID: a.TaskID, ExperimentID: e.ID, Ordinal: a.Ordinal, State: a.State, ErrorCategory: a.ErrorCategory, CancelRequestedAt: a.CancelRequestedAt, StartedAt: a.StartedAt, FinishedAt: a.FinishedAt, SourceKind: e.SourceKind, Purpose: e.Purpose, InputSHA256: run.InputSHA256, ConfigSHA256: run.Snapshot.ConfigSHA256, InitialGradeID: run.InitialGradeID, EvaluationState: "queued", ScoreStatus: "missing", CollectionState: "pending", TraceCompleteness: "unavailable"}
+	v.CaseID, v.ProfileID = run.Snapshot.Case.ID, run.Snapshot.ProfileID
 	if len(a.Result) > 0 {
 		r, err := runner.ParseResultV2(a.Result, run)
 		if err != nil {
 			return v, err
 		}
 		v.EvaluationState = string(r.InitialEvaluation.State)
+		for _, score := range r.InitialEvaluation.Scores {
+			if score.MetricKey == "task.pass" && score.TargetKind == "attempt" && score.TargetKey == a.ID {
+				v.ScoreStatus = score.Status
+				break
+			}
+		}
 		v.CollectionState = r.Collection.State
 		v.TraceCompleteness = r.Collection.TraceCompleteness
 		v.ResourcesStopped = &r.Collection.ResourcesStopped

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentcontrolplane/internal/domain"
+	"agentcontrolplane/internal/evaluation"
 	"agentcontrolplane/internal/observability"
 	"agentcontrolplane/internal/queue"
 	"agentcontrolplane/internal/runner"
@@ -24,6 +25,11 @@ import (
 )
 
 func gradeFixture(t *testing.T, verifierState string, passed bool, reuse ...*executionEnvV2) (*executionEnvV2, runner.ResultV2) {
+	t.Helper()
+	return gradeFixtureWithSchema(t, verifierState, passed, "ATIF-v1.8", "ATIF-v1.8", reuse...)
+}
+
+func gradeFixtureWithSchema(t *testing.T, verifierState string, passed bool, manifestSchema, artifactSchema string, reuse ...*executionEnvV2) (*executionEnvV2, runner.ResultV2) {
 	t.Helper()
 	var e *executionEnvV2
 	if len(reuse) > 0 {
@@ -61,7 +67,7 @@ func gradeFixture(t *testing.T, verifierState string, passed bool, reuse ...*exe
 		id := uuid.NewString()
 		return traceingest.Candidate{Artifact: domain.ArtifactV2{ID: id, Owner: e.e.Run.Owner, Role: role, Path: "published/" + id, Size: int64(len(data)), SHA256: domain.SHA256(data), State: "staged", RedactionVersion: "fixture"}, Name: name, SourcePath: p}
 	}
-	trace := candidate("atif", "trace.json", []byte(`{"schema_version":"ATIF-v1.8","session_id":"root","agent":{"name":"fixture","version":"1"},"steps":[{"step_id":1,"source":"agent","message":"done"}]}`))
+	trace := candidate("atif", "trace.json", []byte(`{"schema_version":"`+artifactSchema+`","session_id":"root","agent":{"name":"fixture","version":"1"},"steps":[{"step_id":1,"source":"agent","message":"done"}]}`))
 	value := any(passed)
 	reward := 0
 	if passed {
@@ -74,7 +80,7 @@ func gradeFixture(t *testing.T, verifierState string, passed bool, reuse ...*exe
 	}
 	report, _ := domain.CanonicalJSON(map[string]any{"schema": "acp.verifier/1", "verifier_revision": e.e.Run.Snapshot.Case.VerifierRevision, "contract": "binary_reward_v1", "state": verifierState, "passed": value, "rewards": map[string]int{"reward": reward}, "measurements": map[string]int{"latency.agent_ms": 10}, "error_category": category})
 	verifier := candidate("verifier_record", "verifier.json", report)
-	m := traceingest.Manifest{Schema: "acp.collection/1", AttemptID: e.e.Attempt.ID, Converter: "fixture-1", ATIFSchema: "ATIF-v1.8", NativeDelivery: "terminal", Coverage: "complete", Reasons: []string{}, GuardrailEvents: []json.RawMessage{}, Sources: []domain.TraceSource{}, Artifacts: []traceingest.Candidate{trace, verifier}, TraceArtifactID: trace.Artifact.ID}
+	m := traceingest.Manifest{Schema: "acp.collection/1", AttemptID: e.e.Attempt.ID, Converter: "fixture-1", ATIFSchema: manifestSchema, NativeDelivery: "terminal", Coverage: "complete", Reasons: []string{}, GuardrailEvents: []json.RawMessage{}, Sources: []domain.TraceSource{}, Artifacts: []traceingest.Candidate{trace, verifier}, TraceArtifactID: trace.Artifact.ID}
 	data, _ := domain.CanonicalJSON(m)
 	if err = os.WriteFile(filepath.Join(root, "shared", "collection.json"), data, 0600); err != nil {
 		t.Fatal(err)
@@ -86,6 +92,44 @@ func gradeFixture(t *testing.T, verifierState string, passed bool, reuse ...*exe
 	return e, r
 }
 func completeGradeNoop(context.Context, pgx.Tx) error { return nil }
+
+func TestWorkerEvidenceFromConfiguredRoot(t *testing.T) {
+	e, result := gradeFixture(t, "succeeded", true)
+	id := e.e.Attempt.ID
+	root, err := traceingest.OwnerRoot(e.s.DataRoot, e.e.Attempt.DeploymentID, e.e.Run.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool := filepath.Join(root, "shared", "spool")
+	if err = os.MkdirAll(spool, 0750); err != nil {
+		t.Fatal(err)
+	}
+	event := []byte(`{"attempt_id":"` + id + `","source_id":"platform:agent:epoch-1","schema":"acp.trace/1","source_seq":0}` + "\n")
+	if err = os.WriteFile(filepath.Join(spool, "agent.jsonl"), event, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.s.CollectLiveEvidence(e.ctx, e.e); err != nil {
+		t.Fatal(err)
+	}
+	page, err := e.s.TraceEvents(e.ctx, id, 0, 10)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatal(page, err)
+	}
+	if err = e.s.FinalizeV2(e.ctx, e.e, result, completeGradeNoop); err != nil {
+		t.Fatal(err)
+	}
+	view, err := e.s.AttemptV2(e.ctx, id)
+	if err != nil || view.ScoreStatus != "valid" || len(view.Artifacts) == 0 {
+		t.Fatal(view, err)
+	}
+	for _, a := range view.Artifacts {
+		file, err := e.s.ArtifactV2(e.ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file.Close()
+	}
+}
 func automaticGrade(t *testing.T, e *executionEnvV2) (domain.GradeRun, runner.ExecutionV2, int64) {
 	t.Helper()
 	var id string
@@ -103,14 +147,95 @@ func automaticGrade(t *testing.T, e *executionEnvV2) (domain.GradeRun, runner.Ex
 	}
 	return g, run, job
 }
+
+func TestGradeATIF17AndHistoricalEvaluator(t *testing.T) {
+	e, result := gradeFixtureWithSchema(t, "succeeded", true, "ATIF-v1.7", "ATIF-v1.7")
+	st := store.New(e.s.Pool)
+	current := evaluation.Rules(e.e.Run.ExecutorImage)
+	legacy := current
+	legacy.Revision = evaluation.RulesRevision + "-" + domain.SHA256([]byte(legacy.Image))[:12]
+	legacy.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("acp/"+legacy.Revision)).String()
+	legacy.Requirements = json.RawMessage(`{"atif":"ATIF-v1.8","offline":true}`)
+	if err := st.RegisterEvaluator(e.ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	list, err := e.s.GradeEvaluators(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, ev := range list {
+		counts[ev.ID]++
+	}
+	if current.ID == legacy.ID || counts[current.ID] != 1 || counts[legacy.ID] != 1 {
+		t.Fatal("both immutable revisions must be selectable before the next attempt")
+	}
+	if err = e.s.FinalizeV2(e.ctx, e.e, result, completeGradeNoop); err != nil {
+		t.Fatal(err)
+	}
+	g, work, _ := automaticGrade(t, e)
+	trace := work.Run.Grading.Trace
+	if g.State != domain.Queued || g.EvaluatorRevisionID != current.ID || trace.ATIFSchema != "ATIF-v1.7" || len(work.Run.Grading.Nodes) != 1 {
+		t.Fatal("automatic grade lost its evaluator, schema or step", g.State, trace)
+	}
+	in := service.GradeInput{Mode: "trace_rule", EvaluatorID: legacy.ID, TraceRevisionID: trace.ID, ParentID: e.e.Run.InitialGradeID, Reason: "Regrade frozen v1.7 input"}
+	_, err = e.s.CreateGrade(e.ctx, e.e.Attempt.ID, "legacy-rule-input", in)
+	var failure *service.Error
+	if !errors.As(err, &failure) || failure.Status != 422 || failure.Code != "evidence_insufficient" {
+		t.Fatal("old evaluator must retain its v1.8-only contract", err)
+	}
+	in.EvaluatorID = current.ID
+	created, err := e.s.CreateGrade(e.ctx, e.e.Attempt.ID, "compatible-rule-input", in)
+	if err != nil || created.Body.State != domain.Queued {
+		t.Fatal(created, err)
+	}
+}
+
+func TestGradeUsesRulesInstalledInFrozenImage(t *testing.T) {
+	e, result := gradeFixture(t, "succeeded", true)
+	registered := evaluation.Rules(e.e.Run.ExecutorImage)
+	registered.CodeSHA256 = evaluation.RuleCodeHashes[1]
+	registered.Revision = "acp-rules-3-" + domain.SHA256([]byte(registered.Image))[:12] + "-" + domain.SHA256(registered.Requirements)[:12]
+	registered.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("acp/"+registered.Revision)).String()
+	if err := store.New(e.s.Pool).RegisterEvaluator(e.ctx, registered); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.FinalizeV2(e.ctx, e.e, result, completeGradeNoop); err != nil {
+		t.Fatal(err)
+	}
+	grade, _, _ := automaticGrade(t, e)
+	if grade.EvaluatorRevisionID != registered.ID || grade.State != domain.Queued {
+		t.Fatal("frozen image should receive its installed evaluator", grade)
+	}
+}
+
+func TestGradeRejectsMismatchedATIFSchema(t *testing.T) {
+	e, result := gradeFixtureWithSchema(t, "succeeded", true, "ATIF-v1.8", "ATIF-v1.7")
+	if err := e.s.FinalizeV2(e.ctx, e.e, result, completeGradeNoop); err != nil {
+		t.Fatal(err)
+	}
+	var category string
+	if err := e.s.Pool.QueryRow(e.ctx, `SELECT error_category FROM grade_runs WHERE attempt_id=$1 AND trigger='rule' AND state='failed'`, e.e.Attempt.ID).Scan(&category); err != nil || category != "evidence_insufficient" {
+		t.Fatal("mislabeled evidence entered grading", category, err)
+	}
+}
+
 func TestGradeInitialAtomicPublication(t *testing.T) {
-	for _, name := range []string{"pass", "false", "verifier_error", "timeout_pass", "cancelled_pass"} {
+	for _, tc := range []struct{ name, status, value string }{
+		{"pass", "valid", "true"}, {"false", "valid", "false"}, {"unregistered_mapping", "not_supported", "null"},
+		{"verifier_error", "missing", ""}, {"timeout_pass", "valid", "true"}, {"cancelled_pass", "valid", "true"},
+	} {
+		name := tc.name
 		t.Run(name, func(t *testing.T) {
 			state := "succeeded"
 			if name == "verifier_error" {
 				state = "failed"
 			}
-			e, r := gradeFixture(t, state, name != "false")
+			var fixture []*executionEnvV2
+			if name == "unregistered_mapping" {
+				fixture = append(fixture, newExecutionEnvV2(t))
+			}
+			e, r := gradeFixture(t, state, name != "false", fixture...)
 			if name == "timeout_pass" {
 				r.AgentExecution = &runner.AgentExecutionV2{State: domain.TimedOut, Error: &runner.ProtocolErrorV2{Category: "timeout", Stage: "agent", Message: "fixture timeout"}}
 				r, _ = runner.SealResultV2(r, e.e.Run)
@@ -146,14 +271,19 @@ func TestGradeInitialAtomicPublication(t *testing.T) {
 			if string(view.State) != state || !view.ResourcesStopped {
 				t.Fatal(view)
 			}
+			attempt, err := e.s.AttemptV2(e.ctx, e.e.Attempt.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if attempt.ScoreStatus != tc.status {
+				t.Fatalf("attempt score status %q, want %q", attempt.ScoreStatus, tc.status)
+			}
 			if name == "verifier_error" {
 				if len(view.Scores) != 0 || e.current(t).Attempt.State != domain.Succeeded {
 					t.Fatal("verifier failure contaminated execution", view)
 				}
-			} else {
-				if len(view.Scores) != 1 || view.Scores[0].Status != "valid" || string(view.Scores[0].Value) != map[bool]string{true: "true", false: "false"}[name != "false"] {
-					t.Fatal(view)
-				}
+			} else if len(view.Scores) != 1 || view.Scores[0].Status != tc.status || string(view.Scores[0].Value) != tc.value {
+				t.Fatal(view)
 			}
 			want := domain.Succeeded
 			if name == "timeout_pass" {

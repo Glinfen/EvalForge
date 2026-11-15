@@ -7,6 +7,7 @@ x-app-environment: &app-environment
   ACP_DATA_ROOT: ${ACP_DATA_ROOT:?Set an existing absolute server data root}
   ACP_DEPLOYMENT_ID: ${ACP_DEPLOYMENT_ID:-mvp}
   ACP_REAL_RUNS_ENABLED: ${ACP_REAL_RUNS_ENABLED:-false}
+  ACP_V2_SUBMISSIONS_ENABLED: ${ACP_V2_SUBMISSIONS_ENABLED:-false}
   ACP_ACCEPTANCE_MODE: ${ACP_ACCEPTANCE_MODE:-false}
   ACP_ACCEPTANCE_MANIFEST: ${ACP_ACCEPTANCE_MANIFEST:-}
 
@@ -72,6 +73,8 @@ services:
     environment:
       <<: *app-environment
       ACP_LISTEN_ADDR: 0.0.0.0:8080
+      ACP_WEB_ROOT: /opt/acp/web
+      ACP_METRICS_ADDR: ${ACP_API_METRICS_ADDR:-}
     ports:
       - "127.0.0.1:${ACP_API_PORT:-18080}:8080"
     volumes:
@@ -105,6 +108,9 @@ services:
       ACP_DOCKER_DATA_ROOT: ${ACP_DATA_ROOT:?Set a data root}
       ACP_RUNNER_IMAGE: ${ACP_RUNNER_IMAGE:?Set the fixed runner image ID}
       ACP_WORKER_CONCURRENCY: ${ACP_WORKER_CONCURRENCY:-2}
+      ACP_EXECUTION_CAPACITY: ${ACP_EXECUTION_CAPACITY:-2}
+      ACP_GRADE_CAPACITY: ${ACP_GRADE_CAPACITY:-1}
+      ACP_METRICS_ADDR: ${ACP_WORKER_METRICS_ADDR:-}
       ACP_RUNNER_CREDENTIAL_ENVS: ${ACP_RUNNER_CREDENTIAL_ENVS:-}
       ACP_MIN_FREE_DISK_BYTES: ${ACP_MIN_FREE_DISK_BYTES:-1073741824}
     group_add:
@@ -131,6 +137,18 @@ services:
       context: .
       dockerfile: docker/runner.Dockerfile
     entrypoint: [python, -c, "print('Build-only image: Worker launches attempt containers')"]
+    network_mode: none
+
+  executor-image:
+    image: ${ACP_EXECUTOR_BUILD_IMAGE:-acp-executor:vnext}
+    profiles: [build]
+    build:
+      context: .
+      dockerfile: docker/executor.Dockerfile
+      target: runtime
+      args:
+        AGENT_BINDINGS: ${ACP_AGENT_BINDINGS:-executor/deepseek-evaluation.toml}
+    entrypoint: [python, -c, "print('Build-only image: Worker launches supervisors')"]
     network_mode: none
 
 networks:

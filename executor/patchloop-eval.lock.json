@@ -1,0 +1,11 @@
+{
+  "adapter": "acp-patchloop-eval-1",
+  "benchmarks": {
+    "harbor_protocol.py": "18a468b695a210663f678a786f1fb628647416a4c34725cd8a62f70752cab833",
+    "harbor_worker.py": "c25061dbf77b5a755ba23b1f88d2acd3879241e32904f9a3a1d7d32ed4442647",
+    "run_swebench.py": "b1c2c05256a134337259eaa7c4a95491f4c13ebb1007f36cc7a7bab86b5ee8aa"
+  },
+  "wheel": "landlockpy-0.2.1-py3-none-any.whl",
+  "wheel_sha256": "ec25c9975a6e8a1803f021394cc21debe6c37e1daaa9a790af9cec7c452cc454",
+  "wheel_url": "https://files.pythonhosted.org/packages/5c/51/2cceb89a60ec9a48d884b6b72fdfad872404bcc325c2251864de8e695d91/landlockpy-0.2.1-py3-none-any.whl"
+}

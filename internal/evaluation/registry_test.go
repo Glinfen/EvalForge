@@ -32,6 +32,26 @@ func TestRulesCodeAndMetricsArePinned(t *testing.T) {
 		t.Fatal("accounting correction reused an immutable evaluator ID")
 	}
 }
+
+func TestRuleATIFRequirements(t *testing.T) {
+	current := evaluation.Rules("sha256:" + strings.Repeat("a", 64))
+	old := json.RawMessage(`{"atif":"ATIF-v1.8","offline":true}`)
+	for _, tc := range []struct {
+		schema          string
+		current, legacy bool
+	}{
+		{"ATIF-v1.7", true, false}, {"ATIF-v1.8", true, true},
+		{"ATIF-v1.6", false, false}, {"ATIF-v1.9", false, false},
+		{"ATIF-v2.0", false, false}, {"", false, false}, {"unavailable", false, false},
+	} {
+		if evaluation.SupportsRuleATIF(current.Requirements, tc.schema) != tc.current ||
+			evaluation.SupportsRuleATIF(old, tc.schema) != tc.legacy ||
+			evaluation.SupportsRuleATIF(json.RawMessage(`{"offline":true}`), tc.schema) != tc.legacy {
+			t.Errorf("unexpected evaluator compatibility for %q", tc.schema)
+		}
+	}
+}
+
 func TestVerifierImportUsesRegisteredMappingAndIndependentOutcome(t *testing.T) {
 	run := runner.RunV2{AttemptID: uuid.NewString(), InitialGradeID: uuid.NewString()}
 	ev := domain.EvaluatorRevision{Name: "test-verifier", Revision: "1", Config: json.RawMessage(`{"reward_mapping":"binary_reward_v1"}`)}

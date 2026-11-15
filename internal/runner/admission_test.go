@@ -48,3 +48,35 @@ func TestAdmissionRestoresSharedOwnersAndNeverDoubleCharges(t *testing.T) {
 		t.Fatal("admission occupancy metric missing")
 	}
 }
+
+func TestAdmissionGradeCapacityAndRestoredOccupancy(t *testing.T) {
+	a := NewAdmission(3, observability.New())
+	if err := a.SetGradeLimit(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Restore([]string{"grade:old", "grade:older"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, fresh := a.Acquire("grade:old"); !ok || fresh {
+		t.Fatal("restored owner lost")
+	}
+	if ok, _ := a.Acquire("grade:new"); ok {
+		t.Fatal("grade cap bypassed")
+	}
+	if ok, _ := a.Acquire("attempt:new"); !ok {
+		t.Fatal("grade cap consumed free execution slot")
+	}
+	a.Release("grade:old")
+	a.Release("grade:older")
+	var wg sync.WaitGroup
+	for _, id := range []string{"grade:a", "grade:b", "grade:c"} {
+		wg.Go(func() { a.Acquire(id) })
+	}
+	wg.Wait()
+	if a.Count() != 2 {
+		t.Fatal("concurrent grading exceeded sublimit", a.Count())
+	}
+	if a.SetGradeLimit(2) == nil {
+		t.Fatal("changed active limit")
+	}
+}

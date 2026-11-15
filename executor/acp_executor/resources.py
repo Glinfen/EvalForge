@@ -19,8 +19,12 @@ class DockerError(RuntimeError):
     pass
 
 
+class InventoryChanged(DockerError):
+    """A resource appeared or disappeared between two reads."""
+
+
 class OwnershipError(RuntimeError):
-    pass
+    resource = None
 
 
 class Docker:
@@ -118,7 +122,8 @@ def check_resource(owner: Owner, plan: dict, kind: str, resource: dict) -> None:
         raise OwnershipError("network policy differs from frozen role")
 
 
-def inventory(docker: Docker, owner: Owner, plans: list[dict], *, scan_owner: bool = True) -> list[dict]:
+def inventory(docker: Docker, owner: Owner, plans: list[dict], *, scan_owner: bool = True,
+              live: bool = False) -> list[dict]:
     """Scan owner labels AND expected project/name, then validate the entire set."""
     rows = []
     by_role = {p["role"]: p for p in plans}
@@ -139,22 +144,41 @@ def inventory(docker: Docker, owner: Owner, plans: list[dict], *, scan_owner: bo
         for resource_id in sorted(ids):
             obj = docker.inspect(kind, resource_id)
             if obj is None:
-                raise DockerError("resource changed during inventory; inspect again")
+                raise InventoryChanged("resource changed during inventory; inspect again")
             identity = obj.get("Id", obj["Name"])
             if identity in observed:
                 continue
             observed.add(identity)
             labels = obj.get("Config", {}).get("Labels", {}) if kind == "container" else obj.get("Labels", {})
             plan = by_role.get((labels or {}).get("acp.role"))
-            if plan is None or kind not in plan["names"]:
-                raise OwnershipError("unregistered resource")
-            check_resource(owner, plan, kind, obj)
+            try:
+                if plan is None or kind not in plan["names"]:
+                    raise OwnershipError("unregistered resource")
+                check_resource(owner, plan, kind, obj)
+            except OwnershipError as exc:
+                exc.resource = (kind, identity)
+                raise
             rows.append({"kind": kind, "role": plan["role"], "inspect": obj})
     # Do not remove networks that have acquired another owner's endpoint.
     container_ids = {r["inspect"]["Id"] for r in rows if r["kind"] == "container"}
     for row in rows:
-        if row["kind"] == "network" and set(row["inspect"].get("Containers", {})) - container_ids:
-            raise OwnershipError("network contains a foreign endpoint")
+        if row["kind"] == "network":
+            for endpoint in sorted(set(row["inspect"].get("Containers", {})) - container_ids):
+                if live:
+                    obj = docker.inspect("container", endpoint)
+                    if obj is None:
+                        raise InventoryChanged("network endpoint changed during inventory")
+                    role = (obj["Config"].get("Labels") or {}).get("acp.role")
+                    if role in by_role and obj.get("Id") == endpoint:
+                        try:
+                            check_resource(owner, by_role[role], "container", obj)
+                        except OwnershipError:
+                            pass
+                        else:
+                            raise InventoryChanged("owned container joined during inventory")
+                exc = OwnershipError("network contains a foreign endpoint")
+                exc.resource = ("network", row["inspect"]["Id"], endpoint)
+                raise exc
     return rows
 
 
@@ -207,10 +231,14 @@ def load_plans(root: Path) -> list[dict]:
         if receipt_path.exists():
             receipt = read_json(receipt_path)
             if receipt["plan_sha256"] != digest(plan):
-                raise OwnershipError("resource intent changed after creator stop")
+                exc = OwnershipError("resource intent changed after creator stop")
+                exc.resource = ("resolution", digest([plan, receipt]))
+                raise exc
             for operation in receipt["operations"]:
                 if operation not in {"create", "start"} or plan[operation] != "unknown":
-                    raise OwnershipError("invalid operation resolution")
+                    exc = OwnershipError("invalid operation resolution")
+                    exc.resource = ("resolution", digest([plan, receipt]))
+                    raise exc
                 plan[operation] = "completed"
     return plans
 

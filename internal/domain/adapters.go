@@ -10,7 +10,7 @@ func RegisteredAgent(c ProfileConfigV2) bool {
 	case "codex":
 		return c.Versions.Agent == "0.157.1" && c.Versions.Adapter == "acp-codex-1"
 	case "patchloop":
-		return c.Versions.Agent == "0.1.0" && c.Versions.Adapter == "acp-patchloop-9b0db124ab79-1"
+		return c.Versions.Agent == "0.1.0" && OneOf(c.Versions.Adapter, "acp-patchloop-9b0db124ab79-1", "acp-patchloop-eval-1")
 	default:
 		return false
 	}

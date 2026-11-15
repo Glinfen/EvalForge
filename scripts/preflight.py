@@ -1,4 +1,4 @@
-"""Read-only Linux server deployment checks. Never print secrets or Compose config."""
+"""Linux deployment checks; read-only filesystem/image probes, no work submissions."""
 import argparse
 import json
 import os
@@ -14,6 +14,17 @@ def command(*args):
     if p.returncode:
         raise ValueError(f"{args[0]} {args[1]} check failed")
     return p.stdout.strip()
+
+
+def web_image_check(image):
+    # Only a read-only, networkless process, no data/socket/credentials mounted.
+    if not image:
+        return False
+    command("docker", "image", "inspect", "--format", "{{.Id}}", image)
+    result = subprocess.run(["docker", "run", "--rm", "--read-only", "--network", "none",
+        "--label", "acp.preflight=ui", "--entrypoint", "healthcheck", image, "--check-web"],
+        capture_output=True, text=True, timeout=15)
+    return result.returncode == 0 and result.stdout.strip() == "ui_prepared"
 
 
 def main():
@@ -60,6 +71,7 @@ def main():
     if not re.fullmatch(r"(sha256:[0-9a-f]{64}|\S+@sha256:[0-9a-f]{64})", image):
         raise ValueError("ACP_RUNNER_IMAGE must be a fixed image ID/digest")
     command("docker", "image", "inspect", "--format", "{{.Id}}", image)
+    ui_prepared = web_image_check(os.environ.get("ACP_API_IMAGE", "acp-api:mvp"))
     port = int(os.environ.get("ACP_API_PORT", "18080"))
     if not 1024 <= port <= 65535:
         raise ValueError("ACP_API_PORT must be an unprivileged TCP port")
@@ -73,7 +85,10 @@ def main():
     print(json.dumps({"uid": os.getuid(), "docker": command("docker", "version", "--format", "{{.Server.Version}}"),
                       "compose": command("docker", "compose", "version", "--short"), "data_root": str(root),
                       "data_uid": info.st_uid, "docker_gid": gid, "api_port": port, "port_occupied": occupied,
-                      "free_bytes": free, "deployment_id": deployment, "status": "passed"}, indent=2))
+                      "free_bytes": free, "deployment_id": deployment, "ui_prepared": ui_prepared,
+                      "status": "passed" if ui_prepared else "ui_not_prepared"}, indent=2))
+    if not ui_prepared:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

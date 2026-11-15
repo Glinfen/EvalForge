@@ -4,6 +4,7 @@ import (
 	"agentcontrolplane/internal/domain"
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 )
@@ -12,6 +13,67 @@ type reviewCommander func(context.Context, []string, ...string) ([]byte, error)
 
 func (f reviewCommander) Run(ctx context.Context, env []string, args ...string) ([]byte, error) {
 	return f(ctx, env, args...)
+}
+
+func TestHarborRecoverDuringPrepare(t *testing.T) {
+	run, err := ParseRunV2(fixture(t, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := ExecutionV2{Run: run, Attempt: domain.Attempt{ID: run.AttemptID, DeploymentID: "test", State: domain.Running}}
+	launch := &LaunchV2{Deadline: time.Now().Add(time.Minute)}
+	operations := []string{}
+	h := Harbor{DeploymentID: "test", Guard: func(ctx context.Context, current ExecutionV2, action ControlAction, work func(context.Context, ExecutionV2) (ObservationV2, error)) error {
+		if action != ControlRecover {
+			t.Fatalf("observer interrupted creation with %s", action)
+		}
+		current.Launch = launch
+		_, err := work(ctx, current)
+		return err
+	}, Control: func(_ context.Context, raw []byte) ([]byte, error) {
+		var request struct{ Action string }
+		if err := json.Unmarshal(raw, &request); err != nil {
+			return nil, err
+		}
+		operations = append(operations, request.Action)
+		return []byte(`{"state":"absent","resources":[],"unresolved":[]}`), nil
+	}}
+	if _, ready, err := h.Recover(context.Background(), e); err != nil || ready {
+		t.Fatalf("launch should remain in progress: ready=%v err=%v", ready, err)
+	}
+	// A replacement worker has no authority to repeat a committed launch.
+	if _, err := h.EnsureResult(context.Background(), e); !errors.As(err, new(*CleanupError)) {
+		t.Fatalf("lost creator should require cleanup: %v", err)
+	}
+	if len(operations) != 2 || operations[0] != "inspect" || operations[1] != "inspect" {
+		t.Fatal("unexpected controller operations", operations)
+	}
+}
+
+func TestHarborInspectionPending(t *testing.T) {
+	run, err := ParseRunV2(fixture(t, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expired := range []bool{false, true} {
+		e := ExecutionV2{Run: run, Attempt: domain.Attempt{ID: run.AttemptID, DeploymentID: "test", State: domain.Running},
+			Launch: &LaunchV2{Deadline: time.Now().Add(time.Minute)}}
+		if expired {
+			e.Launch.Deadline = time.Now().Add(-time.Second)
+		}
+		stops := 0
+		h := Harbor{DeploymentID: "test", Guard: func(ctx context.Context, e ExecutionV2, action ControlAction, work func(context.Context, ExecutionV2) (ObservationV2, error)) error {
+			if action == ControlStop {
+				stops++
+			}
+			_, err := work(ctx, e)
+			return err
+		}, Control: func(context.Context, []byte) ([]byte, error) { return nil, &CleanupError{} }}
+		_, ready, err := h.Recover(context.Background(), e)
+		if ready || expired != (stops == 1) || expired != errors.As(err, new(*CleanupError)) {
+			t.Fatalf("expired=%v stops=%d ready=%v err=%v", expired, stops, ready, err)
+		}
+	}
 }
 
 // Deterministically schedules a concurrent launch after Docker has captured a

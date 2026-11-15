@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from acp_executor import main, resources
-from acp_executor.control import stop_children
+from acp_executor.control import observe, stop_children
 from acp_executor.evidence import atomic_json, read_json
 from acp_executor.identity import Owner
 
@@ -65,6 +65,96 @@ def child_fixture(root, source_kind="fake"):
             obj["State"].update(Status="exited", Running=False)
 
     return owner, request, ChildDocker(), objects, commands
+
+
+def live_fixture(root):
+    owner, request, docker, objects, commands = child_fixture(root, "real")
+    name = owner.project("supervisor")
+    plan = read_json(root / "shared/intents/agent.json")
+    plan.update(role="supervisor", project=name, names={"container": name})
+    atomic_json(root / "control/supervisor.json", plan)
+    creator = copy.deepcopy(objects[("container", owner.project("agent") + "-main")])
+    creator.update(Name="/" + name, Id="supervisor-id")
+    creator["Config"]["Labels"] = owner.labels("supervisor")
+    objects[("container", name)] = creator
+    return owner, request, docker, objects, commands
+
+
+@pytest.mark.parametrize("late_intent", [True, False], ids=["intent-after-snapshot", "endpoint-after-container-list"])
+def test_live_verifier_start_during_observation(tmp_path, late_intent):
+    owner, request, docker, objects, commands = live_fixture(tmp_path)
+    project = owner.project("verifier")
+    path = tmp_path / "shared/intents/verifier.json"
+    plan = read_json(path)
+    if late_intent:
+        path.unlink()
+    container = objects.pop(("container", project + "-main"))
+    objects[("network", project + "-net")]["Containers"] = {"verifier-id": {}}
+    original = docker.listed
+
+    def listed(kind, labels):
+        if kind == "network" and ("container", project + "-main") not in objects:
+            if late_intent:
+                atomic_json(path, plan)
+            objects[("container", project + "-main")] = container
+        return original(kind, labels)
+
+    docker.listed = listed
+    result = observe(request, tmp_path, owner, docker)
+    assert result["state"] == "running" and len(result["resources"]) == 7 and not result["unresolved"]
+    assert not commands and not (tmp_path / "control/stop.json").exists()
+
+
+def test_live_conflict_requires_the_same_foreign_endpoint_twice(tmp_path):
+    owner, request, docker, objects, commands = live_fixture(tmp_path)
+    network = objects[("network", owner.project("verifier") + "-net")]
+    network["Containers"] = {"foreign-id": {}}
+    original = docker.inspect
+    checks = []
+
+    def inspect(kind, name):
+        if name == "foreign-id":
+            checks.append(name)
+            return {"Id": name, "Config": {"Labels": {}}}
+        return original(kind, name)
+
+    docker.inspect = inspect
+    result = observe(request, tmp_path, owner, docker)
+    assert result == {"state": "cleanup_required", "resources": [], "unresolved": ["network_contains_a_foreign_endpoint"]}
+    assert len(checks) == 2 and not commands
+
+
+def test_live_docker_failure_only_defers_observation(tmp_path):
+    owner, request, docker, _, commands = live_fixture(tmp_path)
+    def unavailable(*args):
+        raise resources.DockerError("untrusted daemon detail")
+    docker.listed = unavailable
+    result = observe(request, tmp_path, owner, docker)
+    assert result["state"] == "inspection_pending" and result["unresolved"] == ["docker_inspection_unavailable"]
+    assert "untrusted" not in (tmp_path / "evidence/last-inspection-error.json").read_text()
+    assert not commands and not (tmp_path / "control/stop.json").exists()
+
+
+def test_changing_endpoint_on_both_passes_is_deferred(tmp_path):
+    owner, request, docker, objects, commands = live_fixture(tmp_path)
+    network = objects[("network", owner.project("verifier") + "-net")]
+    network["Containers"] = {"departed-endpoint": {}}
+    result = observe(request, tmp_path, owner, docker)
+    assert result == {"state": "inspection_pending", "resources": [], "unresolved": ["inventory_changed"]}
+    assert read_json(tmp_path / "evidence/last-inspection-error.json")["phase"] == "docker_inventory"
+    assert not commands and not (tmp_path / "control/stop.json").exists()
+
+
+def test_stable_invalid_intent_is_reported_without_mutation(tmp_path):
+    owner, request, docker, _, commands = live_fixture(tmp_path)
+    path = tmp_path / "shared/intents/verifier.json"
+    plan = read_json(path)
+    plan["image"] = "sha256:" + "d" * 64
+    atomic_json(path, plan)
+    result = observe(request, tmp_path, owner, docker)
+    assert result["state"] == "cleanup_required" and result["unresolved"] == ["unexpected_child_image"]
+    assert read_json(tmp_path / "evidence/last-inspection-error.json")["phase"] == "intent_read"
+    assert not commands
 
 
 @pytest.mark.parametrize("exit_code", [None, 0, 7, -9], ids=["timeout", "success", "failure", "signal"])

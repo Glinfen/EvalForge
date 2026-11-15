@@ -92,10 +92,6 @@ func (s *Store) BadCaseTrace(ctx context.Context, id, attempt string) (r domain.
 	err = s.db.QueryRow(ctx, `SELECT id,attempt_id,native_manifest_sha256,converter_revision,atif_schema,artifact_id,artifact_sha256,coverage FROM trace_revisions WHERE id=$1 AND attempt_id=$2`, id, attempt).Scan(&r.ID, &r.AttemptID, &r.NativeManifestSHA256, &r.ConverterRevision, &r.ATIFSchema, &r.ArtifactID, &r.ArtifactSHA256, &r.Coverage)
 	return
 }
-func (s *Store) BadCaseNode(ctx context.Context, trace, key string) (n domain.TraceNode, err error) {
-	err = s.db.QueryRow(ctx, `SELECT node_key,node_order,target_kind,target_ref,step_id,is_error FROM trace_nodes WHERE trace_revision_id=$1 AND node_key=$2`, trace, key).Scan(&n.NodeKey, &n.NodeOrder, &n.TargetKind, &n.TargetRef, &n.StepID, &n.Error)
-	return
-}
 func (s *Store) BadCaseScore(ctx context.Context, id, attempt string) (score domain.Score, err error) {
 	err = s.db.QueryRow(ctx, `SELECT s.id,s.grade_run_id,s.metric_key,s.metric_version,s.target_kind,s.target_key,s.target_ref,s.status,s.reason_code,s.value_type,s.value,s.unit,s.source,s.producer_revision,s.evidence,s.explanation,s.created_at FROM scores s JOIN grade_runs g ON g.id=s.grade_run_id WHERE s.id=$1 AND g.attempt_id=$2`, id, attempt).Scan(&score.ID, &score.GradeRunID, &score.MetricKey, &score.MetricVersion, &score.TargetKind, &score.TargetKey, &score.TargetRef, &score.Status, &score.ReasonCode, &score.ValueType, &score.Value, &score.Unit, &score.Source, &score.ProducerRevision, &score.Evidence, &score.Explanation, &score.CreatedAt)
 	return
@@ -143,7 +139,7 @@ func (s *Store) BadCaseEvidenceBound(ctx context.Context, attempt, score string,
 // JSONB row whose canonical bytes no longer match its hash stays unavailable.
 func (s *Store) BadCaseEventAvailable(ctx context.Context, attempt, id, hash string) (bool, error) {
 	var payload []byte
-	err := s.db.QueryRow(ctx, `SELECT COALESCE(p.canonical_payload,e.payload::text) FROM trace_events e LEFT JOIN trace_event_payloads p USING(attempt_id,source_id,source_seq) WHERE e.attempt_id=$1 AND e.ingest_seq::text=$2 AND e.sha256=$3`, attempt, id, hash).Scan(&payload)
+	err := s.db.QueryRow(ctx, `SELECT COALESCE(original,legacy_payload::text) FROM trace_event_evidence WHERE attempt_id=$1 AND ingest_seq::text=$2 AND sha256=$3`, attempt, id, hash).Scan(&payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

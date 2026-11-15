@@ -33,7 +33,7 @@ func (s *Service) ClaimWorker(ctx context.Context) (*pgxpool.Conn, error) {
 	}
 	return conn, nil
 }
-func (s *Service) RestoreAdmission(ctx context.Context, limit int, h *runner.Harbor) error {
+func (s *Service) RestoreAdmission(ctx context.Context, limit int, h *runner.Harbor, gradeLimit ...int) error {
 	owners, err := store.New(s.Pool).AdmissionOwners(ctx, s.deployment())
 	if err != nil {
 		return err
@@ -60,7 +60,28 @@ func (s *Service) RestoreAdmission(ctx context.Context, limit int, h *runner.Har
 		}
 	}
 	s.Admission = runner.NewAdmission(limit, nil)
-	return s.Admission.Restore(owners, orphans)
+	if len(gradeLimit) > 0 {
+		if err := s.Admission.SetGradeLimit(gradeLimit[0]); err != nil {
+			return err
+		}
+	}
+	if err := s.Admission.Restore(owners, orphans); err != nil {
+		return err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT 'attempt:'||id::text FROM attempts WHERE deployment_id=$1 AND state='cleanup_required'
+ UNION SELECT 'grade:'||g.id::text FROM grade_runs g JOIN execution_sessions e ON e.owner_id=g.id AND e.owner_kind='grade' WHERE e.deployment_id=$1 AND g.state='cleanup_required'`, s.deployment())
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return err
+		}
+		s.Admission.MarkCleanup(id)
+	}
+	return rows.Err()
 }
 
 // Terminal resources retained after a failed post-commit removal are retried.

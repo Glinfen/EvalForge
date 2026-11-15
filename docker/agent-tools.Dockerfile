@@ -1,6 +1,6 @@
 # Built from a separately verified runner image containing the locked PatchLoop source.
 ARG RUNNER_IMAGE
-FROM ${RUNNER_IMAGE}
+FROM ${RUNNER_IMAGE} AS cli-tools
 USER root
 COPY runner /opt/acp/runner
 ARG PATCHLOOP_ROOT
@@ -16,3 +16,9 @@ ENV PATH=/opt/acp/codex/bin:/opt/acp/codex/codex-path:/opt/acp/venv/bin:$PATH
 USER 10001:10001
 ENTRYPOINT []
 CMD ["sleep", "infinity"]
+
+FROM cli-tools AS evaluation-tools
+COPY build/agent-tools/patchloop-eval/harbor_protocol.py build/agent-tools/patchloop-eval/harbor_worker.py build/agent-tools/patchloop-eval/run_swebench.py build/agent-tools/patchloop-eval/landlockpy-0.2.1-py3-none-any.whl /opt/acp/patchloop-eval/
+COPY executor/patchloop-eval.lock.json /opt/acp/patchloop-eval/lock.json
+COPY executor/acp_executor/patchloop_eval.py executor/acp_executor/patchloop_tool.py /opt/acp/
+RUN /opt/acp/venv/bin/python -c "import ctypes; ctypes.CDLL('libseccomp.so.2')"

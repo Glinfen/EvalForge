@@ -10,6 +10,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 
 PATCHLOOP_SOURCE = "9b0db124ab795541db358fa4427d2fee52f5dd0627afa26c3fdf41470d81fe75"
@@ -141,8 +142,19 @@ def execute_patchloop(request, provider_path, config_dir):
     env.update({c["credential_ref"]: secret, "PATCHLOOP_SYSTEM_POLICY": str(policy),
                 "PATCHLOOP_USER_POLICY": str(empty_policy), "HOME": str(config_dir / "home")})
     Path(env["HOME"]).mkdir()
-    result = run_process(patchloop_command(request, provider_path), Path(recipe["workspace"]),
-                         c["budget"]["agent_ms"] / 1000, env)
+    evaluation = c["versions"]["adapter"] == "acp-patchloop-eval-1"
+    if evaluation:
+        config_path = config_dir / "evaluation.json"
+        write_json(config_path, request)
+        evaluation_dir = config_dir / "evaluation"
+        evaluation_dir.mkdir()
+        command = [sys.executable, "-I", "/opt/acp/patchloop_eval.py", str(config_path), str(provider_path), str(evaluation_dir)]
+    else:
+        command = patchloop_command(request, provider_path)
+    timeout = c["budget"]["agent_ms"] / 1000
+    if evaluation:
+        timeout = min(timeout, (request["agent_deadline_ns"] - time.monotonic_ns()) / 1_000_000_000)
+    result = run_process(command, Path(recipe["workspace"]), timeout, env)
     def redact(data):
         return data.replace(secret.encode(), b"[redacted]")
     (logs / "events.jsonl").write_bytes(redact(result.stdout))
@@ -154,14 +166,36 @@ def execute_patchloop(request, provider_path, config_dir):
             category, session = classify_events(result.stdout, result.returncode)
         except (ValueError, KeyError, TypeError):
             pass
-    if session:
+    if evaluation:
+        # This parent owns the native state for the entire subprocess lifetime.
+        # The model and tools have stopped before we read its SQLite journal.
+        link = Path(recipe["workspace"]) / ".patchloop"
+        try:
+            if category in ("timeout", "protocol_error"):
+                import patchloop_eval
+                snapshot = patchloop_eval.interrupted_snapshot(request, evaluation_dir)
+                if snapshot is not None:
+                    session = snapshot["session_id"]
+                    path = logs / "interrupted-session.json"
+                    raw = json.dumps(snapshot, ensure_ascii=False, allow_nan=False).encode()
+                    if len(raw) <= 64 * 1024 * 1024:
+                        temp = path.with_suffix(".tmp")
+                        temp.write_bytes(redact(raw))
+                        temp.replace(path)
+        except (OSError, KeyError, TypeError, ValueError):
+            # Preserve the timeout and the raw provider stream if the native journal is damaged.
+            pass
+        finally:
+            if link.is_symlink() and link.resolve() == evaluation_dir / "state":
+                link.unlink()
+    if session and not evaluation:
         view = run_process(["/opt/acp/venv/bin/patchloop", "session", "--repo", recipe["workspace"],
                             "--json", "show", session], Path(recipe["workspace"]), 10, env)
         if view.returncode == 0 and not view.overflow:
             (logs / "session.json").write_bytes(redact(view.stdout))
     write_json(logs / "acp-result.json", {"category": category, "session_id": session,
         "exit_code": result.returncode, "timed_out": result.timed_out,
-        "native_sha256": hashlib.sha256(result.stdout).hexdigest(), "redacted": True})
+        "native_sha256": hashlib.sha256(result.stdout).hexdigest(), "redacted": True, "overflow": result.overflow})
     return result.returncode if result.returncode else (1 if category else 0)
 
 
@@ -279,6 +313,9 @@ def main():
         provider = directory / "providers.toml"
         provider.write_text(request["binding"]["patchloop_toml"], encoding="utf-8")
         probe(request, provider)
+        if sys.argv[1] == "probe" and request["config"]["versions"]["adapter"] == "acp-patchloop-eval-1":
+            import patchloop_eval
+            patchloop_eval.probe(request, directory)
         return execute_patchloop(request, provider, directory) if sys.argv[1] == "patchloop" else 0
 
 

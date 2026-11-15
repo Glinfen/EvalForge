@@ -15,6 +15,9 @@ from acp_executor.evidence import digest
 from acp_executor.grade import REPLAY_SCHEMA
 from acp_executor.identity import fixed_image
 
+EVALUATION_PROFILES = ROOT / "executor/evaluation-profiles.json"
+DEFAULT_BINDINGS = ROOT / "executor/deepseek-evaluation.toml"
+
 
 def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -215,6 +218,28 @@ def install(prepared, data_root):
     return dataset
 
 
+def evaluation_profiles(executor_image, bindings, template):
+    """Bind the main evaluation settings to the exact image and its reviewed connection."""
+    from acp_executor import HARBOR_VERSION
+    from acp_executor.catalog import AGENTS, binding_for, registered_agent
+    from acp_executor.protocol import Profile
+
+    shared = template["config"]
+    connection = bindings["providers"][shared["provider"]]
+    profiles = []
+    for kind, adapter in template["agents"].items():
+        agent = AGENTS[kind][0]
+        if not registered_agent(kind, agent, adapter):
+            raise ValueError(f"unregistered evaluation adapter: {kind}/{adapter}")
+        config = {**shared, "agent_kind": kind, "executor_image": fixed_image(executor_image),
+                  "versions": {"harbor": HARBOR_VERSION, "agent": agent, "adapter": adapter},
+                  "credential_ref": connection["credential_env"]}
+        binding_for(Profile.model_validate(config), bindings)
+        profiles.append({"name": f"{shared['provider']}-{kind}-eval", "revision": digest(config)[:16],
+                         "config": config})
+    return profiles
+
+
 def catalog(prepared, profiles, proof, output):
     """Produce reviewable seed input. No-model checks cannot mark real verified."""
     proof_bytes = proof.read_bytes()
@@ -242,8 +267,8 @@ def catalog(prepared, profiles, proof, output):
         if set(profile) != {"name", "revision", "config"}:
             raise ValueError("reviewed profile must only contain name, revision, config")
         config = profile["config"]
-        from acp_executor.catalog import AGENTS
-        if ((config["versions"]["agent"], config["versions"]["adapter"]) != AGENTS[config["agent_kind"]]
+        from acp_executor.catalog import registered_agent
+        if (not registered_agent(config["agent_kind"], config["versions"]["agent"], config["versions"]["adapter"])
                 or config["versions"]["harbor"] != "0.25.0" or not config["model_parameters"]["reasoning_effort"]):
             raise ValueError("unregistered adapter or effort")
         registrations.append({**profile, "source_kind": "real", "enabled": True,
@@ -273,6 +298,10 @@ if __name__ == "__main__":
     publish = sub.add_parser("install")
     publish.add_argument("--prepared", type=Path, required=True)
     publish.add_argument("--data-root", type=Path, required=True)
+    profiles = sub.add_parser("profiles", help="materialize the main evaluation profiles for a built executor")
+    profiles.add_argument("--executor-image", required=True, help="immutable executor image ID or digest")
+    profiles.add_argument("--bindings", type=Path, default=DEFAULT_BINDINGS, help="same provider input used for that image")
+    profiles.add_argument("--output", type=Path, required=True)
     registration = sub.add_parser("catalog")
     registration.add_argument("--prepared", action="append", type=Path, required=True)
     registration.add_argument("--profiles", type=Path, required=True)
@@ -287,6 +316,13 @@ if __name__ == "__main__":
         result = install(args.prepared, args.data_root)
     elif args.command == "catalog":
         result = catalog(args.prepared, json.loads(args.profiles.read_text("utf-8")), args.proof, args.output)
+    elif args.command == "profiles":
+        from acp_executor.catalog import load_provider_bindings
+        rows = evaluation_profiles(args.executor_image, load_provider_bindings(args.bindings),
+                                   json.loads(EVALUATION_PROFILES.read_bytes()))
+        write(args.output, json_bytes(rows))
+        print(json.dumps({"profiles": len(rows), "executor_image": args.executor_image}))
+        sys.exit(0)
     else:
         result = materialize(args.template, json.loads(args.images.read_text()), args.output)
     print(json.dumps({"cases": len(result.get("tasks", result.get("manifest", {}).get("tasks", [])))}))

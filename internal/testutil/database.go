@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agentcontrolplane/internal/config"
 	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/platform"
 	"agentcontrolplane/internal/queue"
@@ -82,7 +83,9 @@ func New(t *testing.T) *Env {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	s := &service.Service{Pool: pool, Queue: client, Runner: &runner.Fake{DataRoot: root}, DataRoot: root}
+	s := service.New(config.Config{DataRoot: root, V2SubmissionsEnabled: true}, pool)
+	s.Queue = client
+	s.Runner = &runner.Fake{DataRoot: root}
 	return &Env{s, d, profiles, ctx, root}
 }
 func (e *Env) Input(index int) service.SubmitInput {

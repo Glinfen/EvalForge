@@ -62,6 +62,70 @@ def collected_scores(root, manifest):
     return trajectory, {s["metric_key"]: s for s in scores}
 
 
+@pytest.mark.parametrize("fault", ["closed", "inflight", "wrong-session", "missing-boundary", "retry", "unpriced", "pending-tool", "truncated"])
+def test_patchloop_timeout_uses_stopped_physical_attempts(tmp_path, fault):
+    run, agent = setup_run(tmp_path)
+    physical = {"input_tokens": 10, "output_tokens": 2, "cache_hit_tokens": 4, "cache_hit_tokens_source": "reported",
+                "input_tokens_reported": True, "output_tokens_reported": True, "cost_status": "estimated", "cost_usd": 0.02}
+    if fault != "unpriced":
+        physical["pricing_version"] = "fixture-price-1"
+    activity, attempts, stream = [], [], []
+    def start(request, attempt, closed):
+        ids = {"request_id": request, "attempt_id": attempt}
+        activity.extend([{"type": "provider.request.started", "data": {"request_id": request}},
+                         {"type": "provider.attempt.started", "data": ids}])
+        stream.extend([{"type": "request_started", "request_id": request}, {"type": "attempt_started", **ids}])
+        attempts.append({**ids, "status": "succeeded" if closed else "running",
+                         "usage_status": "reported" if closed else "unknown", "usage": physical if closed else None})
+        if closed:
+            stream.append({"type": "response_completed", **ids})
+            tools = [{"id":"t1","name":"read_file","arguments":{}}] if fault == "pending-tool" else []
+            activity.append({"type": "model.completed", "data": {"request_id": request, "content": "fixed", "tool_calls": tools, "usage": physical}})
+    start("r1", "a1", True)
+    if fault in {"inflight", "retry"}:
+        start("r2" if fault == "inflight" else "r1", "a2", False)
+    (agent / "events.jsonl").write_bytes(b"".join(json.dumps(e).encode() + b"\n" for e in stream)
+                                         + (b'{"partial":' if fault == "truncated" else b""))
+    (agent / "interrupted-session.json").write_text(json.dumps({"schema":"acp.patchloop-interruption/1",
+        "session_id":"s", "task_id":"task", "activity":activity, "attempts":attempts}), encoding="utf-8")
+    if fault != "missing-boundary":
+        (agent / "acp-result.json").write_text(json.dumps({"session_id":"wrong" if fault=="wrong-session" else "s",
+            "category":"timeout", "timed_out":True, "overflow":False}), encoding="utf-8")
+    manifest = collect(tmp_path, run)
+    if fault in {"wrong-session","missing-boundary"}:
+        assert manifest["coverage"] == "gapped" and not any(a["artifact"]["role"] == "atif" for a in manifest["artifacts"])
+        return
+    traj, scores = collected_scores(tmp_path, manifest)
+    assert traj["extra"]["termination"] == "timeout" and len(traj["steps"]) == (2 if fault == "inflight" else 1)
+    if fault == "inflight":
+        assert traj["steps"][-1]["extra"]["response_observed"] is False and "metrics" not in traj["steps"][-1]
+    assert manifest["coverage"] == ("complete" if fault in {"closed","unpriced"} else "gapped")
+    assert scores["cost.coverage_state"]["value"] == ("complete" if fault in {"closed","pending-tool"} else "unknown")
+    if fault != "unpriced":
+        assert scores["cost.known_usd"]["value"] == "0.02"
+    assert scores["usage.input_tokens"]["value"] == (10 if fault in {"closed","unpriced","pending-tool"} else None)
+
+
+def test_patchloop_context_compression_and_approval_replay_are_counted_once(tmp_path):
+    run, agent = setup_run(tmp_path)
+    raw = json.loads((ROOT / "testdata/vnext/patchloop/success.json").read_bytes())
+    raw["activity"].extend([{"type":"tool.replayed","data":{"call_id":"already-observed","tool_name":"read_file"}},
+                            {"type":"provider.request.started","data":{"request_id":"compression","purpose":"epoch_compression"}}])
+    usage = {"input_tokens_reported":True,"output_tokens_reported":True,"input_tokens":11,"output_tokens":2,
+             "cache_hit_tokens":3,"cache_hit_tokens_source":"reported","cost_status":"estimated","cost_usd":0.01,"pricing_version":"fixture"}
+    raw["report"]["input_tokens"] += 11
+    raw["report"]["output_tokens"] += 2
+    ids = {"request_id":"compression","attempt_id":"p1"}
+    rows = [{"type":"usage","usage":usage,**ids},{"type":"response_completed",**ids},
+            {"type":"result","version":"1.0","data":raw}]
+    (agent/"events.jsonl").write_bytes(b"".join(json.dumps(row).encode()+b"\n" for row in rows))
+    manifest = collect(tmp_path,run)
+    traj,scores = collected_scores(tmp_path,manifest)
+    assert manifest["coverage"] == "complete" and scores["usage.input_tokens"]["value"] == raw["report"]["input_tokens"]
+    auxiliary, = [s for s in traj["steps"] if s["extra"].get("purpose") == "epoch_compression"]
+    assert auxiliary["extra"]["content_exported"] is False and not auxiliary.get("tool_calls")
+
+
 @pytest.mark.parametrize("native_atif", [False, True], ids=["rollout-only", "native-atif-and-rollout"])
 def test_codex_collection_binds_unique_native_usage_before_grading(tmp_path, native_atif):
     run, agent = setup_run(tmp_path, "codex")
@@ -77,12 +141,60 @@ def test_codex_collection_binds_unique_native_usage_before_grading(tmp_path, nat
     manifest = collect(tmp_path, run)
     trajectory, scores = collected_scores(tmp_path, manifest)
     assert manifest["coverage"] == "complete"
+    assert manifest["atif_schema"] == trajectory["schema_version"] == "ATIF-v1.7"
     assert trajectory["extra"]["native_response_ids"] == ["resp_fixture"]
     assert trajectory["extra"]["usage_complete"] is True
     for key, expected in (("input_tokens", 120), ("output_tokens", 7), ("cached_input_tokens", 20)):
         assert (scores["usage." + key]["status"], scores["usage." + key]["value"]) == ("valid", expected)
     assert scores["cost.known_usd"]["value"] is None
     assert native.read_bytes() == original
+
+
+@pytest.mark.parametrize(("changes", "source", "expected", "coverage"), [
+    pytest.param({}, "closed", "0.10", "complete", id="reported"),
+    pytest.param({"cost_status": "exact", "cost_usd_decimal": "0"}, "closed", "0", "complete", id="explicit-zero"),
+    pytest.param({"cost_status": "estimated", "price_revision": "fixture-1"}, "closed", "0.10", "complete", id="versioned-estimate"),
+    pytest.param({"cost_status": "estimated"}, "closed", None, "unknown", id="unversioned-estimate"),
+    pytest.param({"usage_scope": "historical_context"}, "closed", None, "unknown", id="unscoped-cost"),
+    pytest.param({"cost_usd_decimal": 0.10}, "closed", None, "unknown", id="float-only"),
+    pytest.param({}, "unbound-session", None, "unknown", id="unbound-session"),
+    pytest.param({}, "truncated", "0.10", "unknown", id="known-subtotal"),
+    pytest.param({"usage_scope": "session_inclusive", "includes_children": True},
+                 "with-child", "0.10", "complete", id="inclusive-fee-without-inclusive-tokens"),
+    pytest.param({}, "with-child", None, "unknown", id="unspecified-child-scope"),
+])
+def test_codex_collection_reconciles_native_cost(tmp_path, changes, source, expected, coverage):
+    run, agent = setup_run(tmp_path, "codex")
+    events = [json.loads(line) for line in (ROOT / "testdata/vnext/codex/success.jsonl").read_bytes().splitlines()]
+    native_atif = codex_trajectory(events).to_json_dict()
+    extra = {"usage_scope": "unique_response_delta", "cost_status": "reported", "cost_usd_decimal": "0.10", **changes}
+    if source == "with-child":
+        native_atif["subagent_trajectories"] = [{
+            "schema_version": native_atif["schema_version"], "session_id": "child", "trajectory_id": "child",
+            "agent": native_atif["agent"], "steps": [{"step_id": 1, "source": "agent", "message": "child"}],
+        }]
+        native_atif["final_metrics"] = {}
+    native_atif["final_metrics"]["extra"] = extra
+    (agent / "trajectory.json").write_text(json.dumps(native_atif), encoding="utf-8")
+    if source == "unbound-session":
+        events = [e for e in events if e["type"] != "session_meta"]
+        for e in events:
+            if e["type"] == "token_usage_record":
+                del e["payload"]["session_id"]
+    data = "".join(json.dumps(e) + "\n" for e in events)
+    (agent / "rollout.jsonl").write_text(data + ('{"broken":' if source == "truncated" else ""), encoding="utf-8")
+    manifest = collect(tmp_path, run)
+    trajectory, scores = collected_scores(tmp_path, manifest)
+    assert scores["cost.known_usd"]["value"] == expected
+    assert scores["cost.coverage_state"]["value"] == coverage
+    if expected is not None:
+        assert trajectory["final_metrics"]["extra"] == extra
+        assert scores["cost.known_units"]["value"] == 1
+    if source == "truncated":
+        assert scores["usage.input_tokens"]["status"] == "missing"
+        assert scores["cost.unknown_units"]["value"] is None
+    if source == "with-child":
+        assert all(scores["usage." + k]["status"] == "missing" for k in ("input_tokens", "output_tokens", "cached_input_tokens"))
 
 
 @pytest.mark.parametrize("fault", ["missing-usage", "truncated", "unfinished-turn", "missing-rollout"])
@@ -155,6 +267,7 @@ def test_patchloop_collection_preserves_incomplete_usage_and_known_cost(tmp_path
     manifest = collect(tmp_path, run)
     trajectory, scores = collected_scores(tmp_path, manifest)
     assert manifest["coverage"] == "complete"
+    assert manifest["atif_schema"] == trajectory["schema_version"] == "ATIF-v1.8"
     assert trajectory["extra"]["usage_complete"] is False
     for field in ("unknown_model_usage_calls", "unknown_usage_attempts"):
         assert trajectory["extra"][field] == raw["report"][field]

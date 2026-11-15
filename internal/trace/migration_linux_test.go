@@ -117,6 +117,16 @@ func TestTraceSchemaUpgradeAndLegacyPayloadRecovery(t *testing.T) {
 	if err = store.New(pool).CollectionStatus(ctx, e.id, "complete", "complete", ""); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := provider.UpTo(ctx, 13); err != nil {
+		t.Fatal(err)
+	}
+	preserved, err := domain.CanonicalJSON(json.RawMessage(lines[2]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO trace_event_payloads(attempt_id,source_id,source_seq,canonical_payload) VALUES($1,$2,2,$3)`, e.id, source, string(preserved)); err != nil {
+		t.Fatal(err)
+	}
 	if err = platform.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +147,9 @@ func TestTraceSchemaUpgradeAndLegacyPayloadRecovery(t *testing.T) {
 	if !errors.As(err, &problem) || problem.Status != 409 || problem.Code != "evidence_unavailable" {
 		t.Fatal("legacy mismatch not explicit", err)
 	}
+	if page, err := svc.TraceEvents(ctx, e.id, 2, 1); err != nil || len(page.Items) != 1 || string(page.Items[0].Payload) != string(preserved) {
+		t.Fatal("schema 13 receipt lost during upgrade", page, err)
+	}
 	i := traceingest.Importer{Pool: pool, Root: e.root}
 	for n := 0; n < 2; n++ {
 		src := domain.TraceSource{SourceID: source, Identity: source, Path: path}
@@ -154,7 +167,14 @@ func TestTraceSchemaUpgradeAndLegacyPayloadRecovery(t *testing.T) {
 			}
 		}
 	}
-	for _, sql := range []string{`UPDATE trace_event_payloads SET canonical_payload='{}' WHERE attempt_id=$1`, `DELETE FROM trace_event_payloads WHERE attempt_id=$1`} {
+	var inline, legacy int
+	if err := pool.QueryRow(ctx, `SELECT count(canonical_payload),(SELECT count(*) FROM trace_event_payloads WHERE attempt_id=$1) FROM trace_events WHERE attempt_id=$1`, e.id).Scan(&inline, &legacy); err != nil || inline != 2 || legacy != 55 {
+		t.Fatal("unexpected evidence placement after replay", inline, legacy, err)
+	}
+	if missing, err := store.New(pool).TracePayloadsMissing(ctx, e.id, source); err != nil || missing {
+		t.Fatal("evidence still missing after replay", missing, err)
+	}
+	for _, sql := range []string{`UPDATE trace_event_payloads SET canonical_payload='{}' WHERE attempt_id=$1`, `DELETE FROM trace_event_payloads WHERE attempt_id=$1`, `UPDATE trace_events SET canonical_payload='{}' WHERE attempt_id=$1 AND canonical_payload IS NOT NULL`, `DELETE FROM trace_events WHERE attempt_id=$1 AND canonical_payload IS NOT NULL`} {
 		if _, err := pool.Exec(ctx, sql, e.id); err == nil {
 			t.Fatal("canonical evidence is mutable")
 		}

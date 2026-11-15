@@ -1,0 +1,15 @@
+{
+  "schema": "acp.tracebench/1",
+  "preload_events": 1000000,
+  "active_traces": [10, 50, 100],
+  "events_per_second_per_trace": 10,
+  "event_bytes": 1024,
+  "batch_size": 50,
+  "warmup_seconds": 60,
+  "sample_seconds": 300,
+  "http_vus": 5,
+  "query_limit": 50,
+  "artifact_bytes": 16777216,
+  "batch_p95_ms": 500,
+  "first_page_p95_ms": 300
+}

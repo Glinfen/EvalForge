@@ -1,0 +1,45 @@
+# Public provider settings for the frozen DeepSeek evaluation profiles.
+schema_version = 1
+default_profile = "deepseek"
+
+[profiles.deepseek]
+protocol = "chat_completions"
+dialect = "deepseek"
+auth = "bearer"
+credential_env = "DEEPSEEK_API_KEY"
+base_url = "https://api.deepseek.com"
+default_model = "deepseek-flash"
+
+[profiles.deepseek.transport]
+streaming = false
+max_retries = 0
+retry_delay_seconds = 60.0
+attempt_timeout_seconds = 1200.0
+idle_timeout_seconds = 300.0
+total_timeout_seconds = 3720.0
+
+[profiles.deepseek.models.deepseek-flash.capabilities]
+tools = true
+multiple_tool_calls = true
+streaming = false
+reasoning_transport = "deepseek_text"
+structured_output = false
+context_window_tokens = 1048576
+max_output_tokens = 393216
+usage_supported = true
+cache_usage_supported = true
+
+[profiles.deepseek.models.deepseek-flash.generation]
+max_output_tokens = 8192
+token_limit_field = "max_tokens"
+reasoning_enabled = true
+reasoning_effort = "high"
+
+# The evaluated China off-peak tariff, in USD per million tokens at the frozen
+# 6.7152 CNY/USD rate. A different price window needs its own binding revision.
+# https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+[profiles.deepseek.models.deepseek-flash.pricing]
+version = "deepseek-cn-offpeak-20261113-cnyusd-6.7152"
+input_per_million = 0.148915892304
+cached_input_per_million = 0.002978317846
+output_per_million = 0.595663569216

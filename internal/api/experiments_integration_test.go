@@ -327,6 +327,10 @@ func TestHTTPExperimentFakeLifecycleAndRetry(t *testing.T) {
 		a, err := e.backend.AttemptV2(e.ctx, retry.AttemptID)
 		return err == nil && a.State == domain.Succeeded
 	})
+	repeated = request(e.http, "POST", path, "{}", "Bearer "+testToken, "retry", false)
+	if repeated.Code != 202 || repeated.Body.String() != w.Body.String() {
+		t.Fatal("response-loss retry after completion did not return the accepted attempt", repeated.Code)
+	}
 	history := e.samples(t, created.ExperimentID)
 	for _, item := range history {
 		if item.ID == first.ID && (len(item.Attempts) != 2 || item.SnapshotSHA256 != first.SnapshotSHA256 || item.Attempts[1].State != domain.Cancelled) {

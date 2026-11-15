@@ -1,0 +1,27 @@
+{
+  "agents": {
+    "codex": "acp-codex-1",
+    "patchloop": "acp-patchloop-eval-1"
+  },
+  "config": {
+    "schema_version": "2.0",
+    "model": "deepseek-flash",
+    "model_parameters": {"reasoning_effort": "high"},
+    "provider": "deepseek",
+    "permission_mode": "autonomous",
+    "network": true,
+    "capabilities": {
+      "native_trace": true,
+      "live_trace": false,
+      "resume": false,
+      "structured_output": true
+    },
+    "budget": {
+      "mode": "artifact_verification",
+      "agent_ms": 300000,
+      "verifier_ms": 180000,
+      "hard_ms": 510000,
+      "max_cost_usd": "0.70"
+    }
+  }
+}

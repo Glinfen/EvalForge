@@ -83,14 +83,20 @@ func (s *Service) Preflight(ctx context.Context, input PreflightInput) (Prefligh
 	if err != nil {
 		return PreflightView{}, translate(err)
 	}
-	return s.checkPreflight(input, data, time.Now().UTC()), nil
+	view := s.checkPreflight(input, data, time.Now().UTC())
+	if s.V2SubmissionsDisabled {
+		view.Ready = false
+		view.Errors = append(view.Errors, issue("submissions_disabled", "profile_ids", ""))
+	}
+	return view, nil
 }
 func issue(code, field, id string) CheckIssue {
 	return CheckIssue{Code: code, Field: field, ProfileID: id, Message: checkMessages[code]}
 }
 
 var checkMessages = map[string]string{
-	"dataset_unavailable": "请选择已登记的题集版本。", "profile_unavailable": "请选择已登记且启用的配置。", "selection_limit": "请选择 1 至 50 道题和最多两个不同配置。",
+	"submissions_disabled": "管理员已暂停 v2 新执行与复评；历史结果仍可查看，请联系管理员完成部署检查后启用。",
+	"dataset_unavailable":  "请选择已登记的题集版本。", "profile_unavailable": "请选择已登记且启用的配置。", "selection_limit": "请选择 1 至 50 道题和最多两个不同配置。",
 	"case_unavailable": "选择的题目不属于该题集版本。", "mixed_source_kind": "模拟配置与真实配置不能用于同一次比较。", "version_unsupported": "该配置的执行协议或 Harbor 版本尚不支持。",
 	"preparation_missing": "请管理员登记该版本的准备证据。", "template_unverified": "该模板尚未通过验证，日常运行不可用。", "template_disabled": "管理员已禁用该模板。",
 	"preparation_invalid": "准备证据与配置不匹配，请管理员重新检查。", "unattended_unverified": "该配置缺少无人值守权限验证。", "connectivity_unverified": "执行环境连通性尚未验证，请管理员检查。",

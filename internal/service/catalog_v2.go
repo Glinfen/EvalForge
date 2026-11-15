@@ -76,6 +76,9 @@ func (s *Service) catalogView(data catalogState, now time.Time) CatalogView {
 	for _, p := range data.profiles {
 		prep, r := data.preparations[p.ID], data.readiness[p.ID]
 		errs, warnings := s.profileIssues(p, prep, r, now, false)
+		if s.V2SubmissionsDisabled {
+			errs = append(errs, issue("submissions_disabled", "profile_ids", p.ID))
+		}
 		item := CatalogProfile{ID: p.ID, Name: p.Name, Revision: p.Revision, ConfigSHA256: p.ConfigSHA256, SourceKind: p.SourceKind, AgentKind: p.Config.AgentKind, Model: p.Config.Model, ModelParameters: p.Config.ModelParameters, Versions: p.Config.Versions, Capabilities: p.Config.Capabilities, Budget: p.Config.Budget, PreparationState: "unregistered", Connectivity: "unknown", CredentialState: "unknown", ResourceState: "unknown", ReadinessState: "unavailable", BudgetEnforcement: domain.BudgetEnforcement{Time: "unsupported", Tokens: "unsupported", Cost: "unsupported"}, Ready: len(errs) == 0, DisabledReasons: errs, Warnings: warnings}
 		if prep != nil {
 			item.PreparationState = prep.State

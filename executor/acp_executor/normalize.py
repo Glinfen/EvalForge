@@ -3,30 +3,30 @@ import json
 from pathlib import Path
 
 from harbor.models.trajectories import Trajectory
-from acp_executor.agent_contracts import EvidenceError, bind_codex_usage, codex_trajectory, jsonl, object_list, object_value, patchloop_projection
+from acp_executor.agent_contracts import (EvidenceError, bind_codex_usage, codex_trajectory,
+    interrupted_patchloop, jsonl, object_list, object_value, patchloop_activity, patchloop_projection)
 
-CONVERTER = "acp-atif-3-harbor-0.25.0"
+CONVERTER = "acp-atif-6-harbor-0.25.0"
 
 
 def guardrails(files: dict[str, Path]) -> list[dict]:
     found = {}
+    def record(activity):
+        for e in object_list(activity, "PatchLoop activity"):
+            if e.get("type") in {"approval.waiting", "tool.blocked", "policy.denied", "benchmark.approval.authorized"}:
+                identity = str(e["sequence"]) + ":" + e["type"]
+                found[identity] = {"event_id": identity, "kind": e["type"]}
     for name, path in files.items():
-        if not name.endswith("/events.jsonl"):
-            continue
-        for line in path.read_text("utf-8").splitlines():
-            row = json.loads(line)
-            if not isinstance(row,dict):
-                raise EvidenceError("invalid native event")
-            if row.get("type") != "result":
-                continue
-            if not isinstance(row.get("data"),dict):
-                raise EvidenceError("invalid native result")
-            for activity in object_list(row["data"].get("activity", []), "PatchLoop activity"):
-                if activity.get("type") not in {"approval.waiting", "tool.blocked", "policy.denied"}:
-                    continue
-                identity = str(activity["sequence"]) + ":" + activity["type"]
-                value = {"event_id": identity, "kind": activity["type"]}
-                found[identity] = value
+        if name.endswith("/events.jsonl"):
+            rows, _ = jsonl(path, max_bytes=64 * 1024 * 1024)
+            for row in rows:
+                if row.get("type") == "result":
+                    record(object_value(row.get("data"), "PatchLoop result").get("activity", []))
+        elif name.endswith("/interrupted-session.json"):
+            record(json.loads(path.read_bytes())["activity"])
+        elif name.endswith("/benchmark-approvals.jsonl"):
+            rows, _ = jsonl(path, max_bytes=64 * 1024 * 1024)
+            record(rows)
     return list(found.values())
 
 
@@ -34,15 +34,26 @@ def normalize(kind: str, files: dict[str, Path]) -> tuple[dict | None, str]:
     trajectory = None
     coverage = "complete"
     if kind == "patchloop":
-        paths = [p for name, p in files.items() if name.endswith("/events.jsonl")]
+        paths = [name for name in files if name.endswith("/events.jsonl")]
         if len(paths) == 1:
-            rows, partial = jsonl(paths[0], max_bytes=64 * 1024 * 1024)
+            folder = paths[0].rsplit("/", 1)[0]
+            rows, partial = jsonl(files[paths[0]], max_bytes=64 * 1024 * 1024)
             results = [r for r in rows if r.get("type") == "result"]
-            if partial or len(results) != 1 or results[0] is not rows[-1]:
+            interruption = files.get(folder + "/interrupted-session.json")
+            boundary = files.get(folder + "/acp-result.json")
+            if not partial and len(results) == 1 and results[0] is rows[-1]:
+                raw = dict(object_value(results[0].get("data"), "PatchLoop result"))
+                raw.update(schema_version="1.0", status=raw.get("status", raw.get("outcome", "unknown")))
+                raw["activity"] = patchloop_activity(object_list(raw.get("activity", []), "PatchLoop activity"), rows)
+                mapped = patchloop_projection(raw)
+            elif not results and interruption and boundary:
+                mapped = interrupted_patchloop(json.loads(interruption.read_bytes()), json.loads(boundary.read_bytes()), rows)
+                if partial or mapped["usage_status"] != "valid" or mapped["trajectory"] is None:
+                    coverage = "gapped"
+                    if partial and mapped["trajectory"]:
+                        mapped["trajectory"].extra["usage_complete"] = False
+            else:
                 return None, "gapped"
-            raw = dict(object_value(results[0].get("data"), "PatchLoop result"))
-            raw.update(schema_version="1.0", status=raw.get("status", raw.get("outcome", "unknown")))
-            mapped = patchloop_projection(raw)
             trajectory = mapped["trajectory"]
             if mapped["pending_tool_ids"]:
                 coverage = "gapped"

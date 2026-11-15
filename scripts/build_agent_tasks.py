@@ -7,7 +7,9 @@ import subprocess
 
 from prepare_agent_tools import prepare
 from prepare_patchloop import prepare_vnext, vnext_source_path
-from prepare_harbor_tasks import ROOT, json_bytes, materialize, write
+from prepare_patchloop_eval import prepare as prepare_evaluation
+from prepare_harbor_tasks import DEFAULT_BINDINGS, EVALUATION_PROFILES, ROOT, evaluation_profiles, json_bytes, materialize, write
+from acp_executor.catalog import load_provider_bindings
 from acp_executor.identity import fixed_image
 
 
@@ -19,6 +21,15 @@ def image_id(image):
 def build(args):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,80}", args.tag):
         raise ValueError("invalid build tag")
+    output = ROOT / "build" / args.tag
+    if (output / "images.json").exists() or (output / "prepared").exists():
+        raise ValueError("use a new build tag for new materialization")
+    output.mkdir(parents=True, exist_ok=True)
+    bindings = load_provider_bindings(args.bindings or DEFAULT_BINDINGS)
+    build_bindings = output / "agent-bindings.json"
+    write(build_bindings, json_bytes(bindings))
+    if not args.cli_only:
+        prepare_evaluation(args.patchloop_eval_source)
     runner = fixed_image(args.runner_image)
     # BuildKit parses a bare sha256 ID as a repository/tag in FROM. Resolve it
     # locally, then give that exact image a content-addressed build-only alias.
@@ -28,8 +39,6 @@ def build(args):
     patchloop_source = vnext_source_path()
     prepare_vnext(ROOT / "build/patchloop-source", patchloop_source)
     prepare(ROOT / "build/agent-tools")
-    output = ROOT / "build" / args.tag
-    output.mkdir(parents=True, exist_ok=True)
     def compile(name, dockerfile, context, *extra):
         tag = f"acp-{name}:{args.tag}"
         with (output / (name + "-build.log")).open("w") as log:
@@ -38,7 +47,8 @@ def build(args):
         result = image_id(tag)
         print(json.dumps({"image": name, "id": result}), flush=True)
         return result
-    tools = compile("agent-tools", ROOT / "docker/agent-tools.Dockerfile", ROOT, "--build-arg", "RUNNER_IMAGE=" + runner_ref,
+    tools = compile("agent-tools", ROOT / "docker/agent-tools.Dockerfile", ROOT,
+        "--target", "cli-tools" if args.cli_only else "evaluation-tools", "--build-arg", "RUNNER_IMAGE=" + runner_ref,
         "--build-arg", "PATCHLOOP_ROOT=" + patchloop_source.parent.relative_to(ROOT).as_posix())
     tools_ref = "acp-agent-tools:" + args.tag
     if image_id(tools_ref) != tools:
@@ -58,19 +68,16 @@ def build(args):
         if target.exists():
             raise ValueError("use a new build tag for new materialization")
         prepared[suite] = materialize(template, selected, target)
-    # Empty production binding catalog fails closed. Loopback bindings are only
-    # used by the explicit test harness, which never contacts a provider.
-    binding_args = []
-    if args.bindings:
-        bindings = json.loads(args.bindings.read_text("utf-8"))
-        if set(bindings) != {"schema_version", "providers"} or bindings["schema_version"] != 1:
-            raise ValueError("invalid reviewed binding catalog")
-        write(ROOT / "build/agent-bindings.json", json_bytes(bindings))
-        binding_args = ["--build-arg", "AGENT_BINDINGS=build/agent-bindings.json"]
+    binding_args = ["--build-arg", "AGENT_BINDINGS=" + build_bindings.relative_to(ROOT).as_posix()]
     executor = compile("executor", ROOT / "docker/executor.Dockerfile", ROOT, "--target", "runtime", *binding_args)
     verification = compile("executor-verify", ROOT / "docker/executor.Dockerfile", ROOT, "--target", "verification", *binding_args)
     result = {"runner_image": runner, "tools_image": tools, "executor_image": executor, "patchloop_source": str(patchloop_source),
               "verification_image": verification, "task_images": images, "prepared_root": str(output / "prepared")}
+    template = json.loads(EVALUATION_PROFILES.read_bytes())
+    if not args.cli_only and template["config"]["provider"] in bindings["providers"]:
+        profiles = output / "profiles.json"
+        write(profiles, json_bytes(evaluation_profiles(executor, bindings, template)))
+        result["profiles"] = str(profiles)
     write(output / "images.json", json_bytes(result))
 
 
@@ -78,5 +85,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner-image", required=True)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--bindings", type=Path, help="reviewed non-secret provider metadata baked into the executor image")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--patchloop-eval-source", type=Path, help="PatchLoop checkout with the pinned benchmark entry points, or use the prepared bundle")
+    mode.add_argument("--cli-only", action="store_true", help="build task images for the interactive CLI without the evaluation driver")
+    parser.add_argument("--bindings", type=Path, help="reviewed provider TOML or JSON catalog; defaults to the frozen DeepSeek evaluation connection")
     build(parser.parse_args())

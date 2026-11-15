@@ -95,7 +95,9 @@ func (s *Store) ConfirmOwnerStoppedV2(ctx context.Context, owner domain.Owner, o
 	if err != nil {
 		return err
 	}
-	tag, err := s.db.Exec(ctx, `UPDATE execution_sessions SET resources_stopped_at=COALESCE(resources_stopped_at,now()) WHERE owner_kind=$2 AND owner_id=$1 AND stop_requested_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM execution_resources WHERE owner_kind=$2 AND owner_id=$1 AND state NOT IN ('stopped','removed'))`, owner.ID, owner.Kind)
+	// The transaction began before the external stop scan. Timestamp its proof
+	// when we record it, retaining the first confirmation across later scans.
+	tag, err := s.db.Exec(ctx, `UPDATE execution_sessions SET resources_stopped_at=COALESCE(resources_stopped_at,clock_timestamp()) WHERE owner_kind=$2 AND owner_id=$1 AND stop_requested_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM execution_resources WHERE owner_kind=$2 AND owner_id=$1 AND state NOT IN ('stopped','removed'))`, owner.ID, owner.Kind)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = errors.New("resources not confirmed stopped")
 	}

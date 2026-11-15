@@ -44,6 +44,27 @@ func TestConfigurationValidation(t *testing.T) {
 		t.Fatal("file accepted as data root")
 	}
 }
+
+func TestDeploymentFeatureConfiguration(t *testing.T) {
+	t.Setenv("ACP_DATABASE_URL", "postgres://db/acp")
+	t.Setenv("ACP_WORKER_CONCURRENCY", "3")
+	t.Setenv("ACP_EXECUTION_CAPACITY", "2")
+	t.Setenv("ACP_GRADE_CAPACITY", "1")
+	t.Setenv("ACP_V2_SUBMISSIONS_ENABLED", "false")
+	t.Setenv("ACP_METRICS_ADDR", "127.0.0.1:9090")
+	c, err := Load("migrate")
+	if err != nil || c.V2SubmissionsEnabled || c.ExecutionCapacity != 2 || c.GradeCapacity != 1 {
+		t.Fatal(c, err)
+	}
+	for key, value := range map[string]string{"ACP_GRADE_CAPACITY": "3", "ACP_EXECUTION_CAPACITY": "0", "ACP_METRICS_ADDR": ":9090", "ACP_V2_SUBMISSIONS_ENABLED": "secret-invalid"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, value)
+			if _, err := Load("migrate"); err == nil || strings.Contains(err.Error(), "secret-invalid") {
+				t.Fatal("invalid config accepted or exposed", err)
+			}
+		})
+	}
+}
 func TestLoadDefaultsAndInvalidEnvironment(t *testing.T) {
 	t.Setenv("ACP_DATABASE_URL", "postgres://db/acp")
 	t.Setenv("ACP_ENV", "production")

@@ -50,8 +50,9 @@ type Backend interface {
 	Artifact(context.Context, string, string) (artifacts.File, error)
 	ArtifactV2(context.Context, string) (artifacts.Download, error)
 	TraceEvents(context.Context, string, int64, int) (domain.TracePage, error)
-	TraceRevisions(context.Context, string) ([]domain.TraceRevision, error)
+	TraceRevisions(context.Context, string, string) ([]domain.ListedTraceRevision, error)
 	TraceNodes(context.Context, string, service.NodeQuery) (domain.TraceNodePage, error)
+	TraceNode(context.Context, string, string) (domain.TraceNode, error)
 	CreateGrade(context.Context, string, string, service.GradeInput) (service.GradeCreatedResponse, error)
 	Grade(context.Context, string, string, int) (service.GradeView, error)
 	Grades(context.Context, string, string, int) (service.GradePage, error)
@@ -87,6 +88,13 @@ func NewServer(token string, backend Backend, ready func(context.Context) error)
 	registerEvaluations(app, backend)
 	registerAssessments(app, backend)
 	registerBadCases(app, backend, token)
+	// Huma does not infer nullable object references from Go pointers. These
+	// response fields are explicitly null when there is no comparison/target.
+	for _, field := range [][2]string{{"AssessmentReport", "comparison"}, {"Score", "target_ref"}} {
+		schema := app.OpenAPI().Components.Schemas.Map()[field[0]]
+		original := schema.Properties[field[1]]
+		schema.Properties[field[1]] = &huma.Schema{AnyOf: []*huma.Schema{original, {Type: "null"}}}
+	}
 	return &Server{Handler: router, API: app}, nil
 }
 

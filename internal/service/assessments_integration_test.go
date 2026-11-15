@@ -3,10 +3,14 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -198,6 +202,38 @@ func TestAssessmentPartialFreezeMetricSelectionAndConcurrentReplay(t *testing.T)
 	if strings.Contains(rec.Body.String(), "credential_ref") {
 		t.Fatal("private config exposed")
 	}
+	// The acceptance client's four-cell fixture consumes this exact cost projection.
+	sample, err := os.ReadFile("../../testdata/vnext/acceptance/operation-costs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := domain.CanonicalJSON(fromAPI.OperationCosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := domain.CanonicalJSON(json.RawMessage(sample))
+	if err != nil || string(got) != string(want) {
+		t.Fatalf("acceptance cost fixture differs from the sealed HTTP report: %s", got)
+	}
+	t.Run("acceptance_client", func(t *testing.T) {
+		python := "python3"
+		if runtime.GOOS == "windows" {
+			python = "python"
+		}
+		if _, err := exec.LookPath(python); err != nil {
+			t.Skip("Python 3 is required for the real acceptance client")
+		}
+		client := exec.CommandContext(e.ctx, python, "-c", `import json, sys
+from verify_vnext_real import cost_fact
+known, complete = cost_fact(json.load(sys.stdin))
+print(known, complete)`)
+		client.Dir = "../../scripts"
+		client.Stdin = bytes.NewReader(rec.Body.Bytes())
+		output, err := client.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(output)) != "0.1 True" {
+			t.Fatalf("acceptance client on sealed HTTP response: %s (%v)", output, err)
+		}
+	})
 }
 
 func TestAssessmentFirstAttemptAndOperationCostsRemainFixed(t *testing.T) {
