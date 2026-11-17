@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"net/url"
 	"os"
+	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -237,12 +239,17 @@ func TestHTTPExperimentAtomicityAndReplay(t *testing.T) {
 }
 
 func TestHTTPExperimentRollback(t *testing.T) {
-	for _, stage := range []string{"membership", "enqueue"} {
+	for _, stage := range []string{"membership", "enqueue", "missing_repeat"} {
 		t.Run(stage, func(t *testing.T) {
 			e := newExperimentEnv(t)
 			sql := `CREATE FUNCTION fail_task05() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.case_id='tiny-fix-2' THEN RAISE EXCEPTION 'fixture failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_task05 BEFORE INSERT ON experiment_samples FOR EACH ROW EXECUTE FUNCTION fail_task05()`
 			if stage == "enqueue" {
 				sql = `CREATE FUNCTION fail_task05() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF (SELECT count(*) FROM river_job)>0 THEN RAISE EXCEPTION 'fixture failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_task05 BEFORE INSERT ON river_job FOR EACH ROW EXECUTE FUNCTION fail_task05()`
+			}
+			if stage == "missing_repeat" {
+				e.input.RepeatCount = 3
+				sql = `CREATE FUNCTION skip_repeat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+				    CREATE TRIGGER skip_repeat BEFORE INSERT ON experiment_samples FOR EACH ROW WHEN (NEW.repeat_index=2) EXECUTE FUNCTION skip_repeat()`
 			}
 			if _, err := e.backend.Pool.Exec(e.ctx, sql); err != nil {
 				t.Fatal(err)
@@ -254,6 +261,108 @@ func TestHTTPExperimentRollback(t *testing.T) {
 			}
 			e.counts(t, 0, 0, 0, 0)
 		})
+	}
+}
+
+func TestHTTPExperimentIndependentRepeats(t *testing.T) {
+	e := newExperimentEnv(t)
+	e.input.RepeatCount = 3
+	body, _ := json.Marshal(e.input.PreflightInput)
+	w := request(e.http, "POST", "/api/v2/preflight", string(body), "Bearer "+testToken, "", false)
+	var preflight service.PreflightView
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &preflight) != nil || !preflight.Ready || preflight.SampleCount != 12 || preflight.RepeatPolicy == nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	created := e.create(t, "repeat-plan")
+	if created.Total != preflight.SampleCount || e.create(t, "repeat-plan") != created {
+		t.Fatal("replayed plan", created)
+	}
+	e.counts(t, 1, 12, 12, 1)
+	view, err := e.backend.Experiment(e.ctx, created.ExperimentID)
+	if err != nil || view.Plan.RepeatCount != 3 || !reflect.DeepEqual(view.Plan.RepeatPolicy, preflight.RepeatPolicy) {
+		t.Fatal("frozen plan", view, err)
+	}
+	changed := e.input
+	changed.RepeatCount = 4
+	body, _ = json.Marshal(changed)
+	if w := request(e.http, "POST", "/api/v2/experiments", string(body), "Bearer "+testToken, "repeat-plan", false); w.Code != 409 {
+		t.Fatal("repeat count missing from request identity", w.Code)
+	}
+	// Check the published order against the actual queue and the saved workspace identities.
+	rows, err := e.backend.Pool.Query(e.ctx, `SELECT m.repeat_index,m.case_id,m.profile_id,x.trial_id,x.supervisor_name
+		FROM experiment_samples m JOIN attempts a ON a.task_id=m.task_id JOIN execution_sessions x ON x.attempt_id=a.id
+		WHERE m.experiment_id=$1 ORDER BY a.river_job_id`, created.ExperimentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	profiles := append([]string{}, e.input.ProfileIDs...)
+	sort.Strings(profiles)
+	trials, supervisors := map[string]bool{}, map[string]bool{}
+	for repeat := 1; repeat <= 3; repeat++ {
+		for _, wantCase := range e.input.CaseIDs {
+			for offset := range profiles {
+				var index int
+				var caseID, profileID, trial, supervisor string
+				if !rows.Next() || rows.Scan(&index, &caseID, &profileID, &trial, &supervisor) != nil || index != repeat || caseID != wantCase || profileID != profiles[(repeat-1+offset)%len(profiles)] || trials[trial] || supervisors[supervisor] {
+					t.Fatal("incorrect queue order or shared execution identity", index, caseID, profileID, trial, supervisor)
+				}
+				trials[trial], supervisors[supervisor] = true, true
+			}
+		}
+	}
+	if rows.Next() || rows.Err() != nil {
+		t.Fatal("unexpected queue entries", rows.Err())
+	}
+	rows.Close()
+	items := e.samples(t, created.ExperimentID)
+	snapshots := map[[2]string]string{}
+	var second service.SampleView
+	for _, item := range items {
+		pair := [2]string{item.CaseID, item.ProfileID}
+		if hash := snapshots[pair]; hash != "" && hash != item.SnapshotSHA256 {
+			t.Fatal("repeats changed the frozen inputs", item)
+		}
+		snapshots[pair] = item.SnapshotSHA256
+		if item.RepeatIndex == 2 {
+			second = item
+		}
+		if len(item.Attempts) != 1 || item.Attempts[0].Ordinal != 1 {
+			t.Fatal("repeat reused an attempt", item)
+		}
+	}
+	if len(items) != 12 || second.ID == "" {
+		t.Fatal("incorrect sample listing", len(items))
+	}
+	path := "/api/v2/attempts/" + second.Attempts[0].ID + "/cancel"
+	if w := request(e.http, "POST", path, "{}", "Bearer "+testToken, "", false); w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	retry, err := e.backend.RetrySample(e.ctx, second.ID, "retry")
+	if err != nil || retry.Body.Ordinal != 2 || retry.Body.SampleID != second.ID {
+		t.Fatal(retry, err)
+	}
+	e.counts(t, 1, 12, 13, 2)
+	e.start(t)
+	testutil.Await(t, func() bool {
+		v, err := e.backend.Experiment(e.ctx, created.ExperimentID)
+		return err == nil && v.Progress.Total == 12 && v.Progress.Active == 0
+	})
+	fixed, err := e.backend.CreateAssessment(e.ctx, "sealed-repeats", service.AssessmentInput{ExperimentID: created.ExperimentID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := e.backend.Assessment(e.ctx, fixed.Body.ID)
+	if err != nil || report.Manifest.RepeatCount != 3 || !reflect.DeepEqual(report.Manifest.RepeatPolicy, preflight.RepeatPolicy) || len(report.Manifest.Items) != 12 || report.Outcomes[second.ID].Bucket != "cancelled" {
+		t.Fatal("sealed repeat assessment lost the original plan or first attempt", err)
+	}
+	for _, s := range report.Summaries {
+		if s.Repeats == nil || s.Repeats.Classifications["incomplete"] != 2 || s.Repeats.Coverage.Denominator != 6 || s.Repeats.RunPassRate.Value != nil {
+			t.Fatal("unscored fake repeats", s.Repeats)
+		}
+	}
+	if pairs := report.Comparison.Pairs; len(pairs) != 6 || report.Comparison.Transitions["unpaired"] != 6 {
+		t.Fatal("unscored repeat pairing", pairs)
 	}
 }
 
@@ -481,9 +590,63 @@ func TestExperimentCancellationRollbackAndRace(t *testing.T) {
 }
 
 func TestExperimentPreparedAndRealGates(t *testing.T) {
-	for _, kind := range []string{"unregistered", "codex", "patchloop"} {
+	for _, kind := range []string{"unregistered", "missing-mode", "codex", "patchloop", "native"} {
 		t.Run(kind, func(t *testing.T) {
-			e := newExperimentEnv(t)
+			blocked := kind == "unregistered" || kind == "missing-mode"
+			var selected []string
+			e := newExperimentEnv(t, func(seed *domain.CatalogRegistration) {
+				if kind != "native" {
+					return
+				}
+				if path := os.Getenv("ACP_TEST_NATIVE_CATALOG"); path != "" {
+					raw, err := os.ReadFile(path)
+					var imported domain.CatalogRegistration
+					if err != nil || domain.DecodeStrict(raw, &imported) != nil || len(imported.Datasets) != 1 {
+						t.Fatal("invalid native test catalog", err)
+					}
+					seed.Datasets, seed.Evaluators = imported.Datasets, imported.Evaluators
+				} else {
+					m := &seed.Datasets[0].Manifest
+					m.Harbor = &domain.HarborInventory{Source: "test/native@1"}
+					for _, c := range m.Tasks {
+						m.Harbor.Members = append(m.Harbor.Members, domain.HarborMember{ID: c.ID, State: "prepared", SourceSHA256: c.BaselineSHA256, VerifierMode: "shared"})
+					}
+					m.Harbor.Members = append(m.Harbor.Members, domain.HarborMember{ID: "missing", State: "blocked", Reason: "image_required"})
+				}
+				m := seed.Datasets[0].Manifest
+				for _, c := range m.Tasks {
+					selected = append(selected, c.ID)
+				}
+				if len(selected) != 2 {
+					t.Fatal("native contract fixture must prepare two cases")
+				}
+				raw, err := domain.CanonicalJSON(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i := range seed.Profiles {
+					seed.Profiles[i].Preparation.Evidence.DatasetManifestSHA256s = []string{domain.SHA256(raw)}
+				}
+			})
+			if kind == "native" {
+				e.input.CaseIDs = selected
+				view, err := e.backend.CatalogV2(e.ctx)
+				if err != nil || len(view.Datasets) != 1 || view.Datasets[0].Harbor == nil ||
+					len(view.Datasets[0].CaseIDs) != 2 || len(view.Datasets[0].Harbor.Members) < 3 {
+					t.Fatal("native inventory did not survive catalog registration", err)
+				}
+				for _, m := range view.Datasets[0].Harbor.Members {
+					if m.State == "blocked" {
+						bad := e.input.PreflightInput
+						bad.CaseIDs = []string{m.ID}
+						check, err := e.backend.Preflight(e.ctx, bad)
+						if err != nil || check.Ready || !strings.Contains(fmt.Sprint(check.Errors), m.Reason) {
+							t.Fatal("missing case compatibility reason", check, err)
+						}
+						break
+					}
+				}
+			}
 			raw, err := os.ReadFile("../../testdata/vnext/catalog/prepared-real.json")
 			if err != nil {
 				t.Fatal(err)
@@ -494,10 +657,20 @@ func TestExperimentPreparedAndRealGates(t *testing.T) {
 			}
 			if kind != "unregistered" {
 				c.Profiles[0].Config.AgentKind = kind
+				if kind == "native" {
+					c.Profiles[0].Config.AgentKind = "codex"
+					c.Profiles[0].Config.Network = true
+				}
 				c.Profiles[0].Config.ModelParameters.ReasoningEffort = "high"
-				c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.157.1", Adapter: "acp-codex-1"}
-				if kind == "patchloop" {
-					c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.1.0", Adapter: "acp-patchloop-9b0db124ab79-1"}
+				c.Profiles[0].Config.PermissionMode = "codex_exec"
+				c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.169.0", Adapter: "acp-codex-swe-rebench-0.169.0-1"}
+				if kind == "patchloop" || kind == "missing-mode" {
+					c.Profiles[0].Config.AgentKind = "patchloop"
+					c.Profiles[0].Config.PermissionMode = "sandboxed_benchmark_v1"
+					c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.1.0", Adapter: "acp-patchloop-eval-a8ccc0667471-3"}
+					if kind == "missing-mode" {
+						c.Profiles[0].Config.PermissionMode = "autonomous"
+					}
 				}
 				c.Profiles[0].Preparation.Evidence.Versions = c.Profiles[0].Config.Versions
 			}
@@ -538,7 +711,11 @@ func TestExperimentPreparedAndRealGates(t *testing.T) {
 			e.input.ProfileIDs = []string{real.ID}
 			raw, _ = json.Marshal(e.input)
 			w := request(e.http, "POST", "/api/v2/experiments", string(raw), "Bearer "+testToken, "normal", false)
-			if w.Code != 422 || !strings.Contains(w.Body.String(), "template_unverified") {
+			expected := "template_unverified"
+			if blocked {
+				expected = "evaluation_mode_required"
+			}
+			if w.Code != 422 || !strings.Contains(w.Body.String(), expected) {
 				t.Fatal(w.Code, w.Body.String())
 			}
 			e.backend.AcceptanceMode = true
@@ -548,13 +725,13 @@ func TestExperimentPreparedAndRealGates(t *testing.T) {
 			e.input.Purpose = "acceptance"
 			e.input.AcceptanceManifestSHA256 = e.backend.AcceptanceManifestSHA256
 			check, err := e.backend.Preflight(e.ctx, e.input.PreflightInput)
-			if err != nil || !check.Ready || check.SourceKind != "real" {
+			if err != nil || check.Ready == blocked || check.SourceKind != "real" {
 				t.Fatal("valid acceptance preflight failed", check, err)
 			}
 			raw, _ = json.Marshal(e.input)
 			w = request(e.http, "POST", "/api/v2/experiments", string(raw), "Bearer "+testToken, "acceptance", false)
-			if kind == "unregistered" {
-				if w.Code != 422 || !strings.Contains(w.Body.String(), "executor_unavailable") {
+			if blocked {
+				if w.Code != 422 || !strings.Contains(w.Body.String(), "evaluation_mode_required") {
 					t.Fatal("unregistered executor accepted", w.Code, w.Body.String())
 				}
 				e.counts(t, 0, 0, 0, 0)
@@ -585,8 +762,27 @@ func TestExperimentPreparedAndRealGates(t *testing.T) {
 					t.Fatal("unavailable real executor changed attempt state", a, err)
 				}
 				run, err := st.ExecutionRunV2(e.ctx, a)
-				if err != nil || run.Snapshot.SourceKind != "real" || run.Snapshot.Config.AgentKind != kind {
+				if err != nil || run.Snapshot.SourceKind != "real" || run.Snapshot.Config.AgentKind != real.Config.AgentKind {
 					t.Fatal("real queued snapshot differs", run.Snapshot.SourceKind, err)
+				}
+				if kind == "native" {
+					frozen := map[string]domain.CaseV2{}
+					for _, sample := range e.samples(t, created.ExperimentID) {
+						attempt, err := st.Attempt(e.ctx, sample.Attempts[0].ID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						execution, err := st.ExecutionRunV2(e.ctx, attempt)
+						if err != nil || execution.Snapshot.SourceSHA256 != datasets[0].SourceSHA256 {
+							t.Fatal("native task source not frozen", sample.CaseID, err)
+						}
+						frozen[sample.CaseID] = execution.Snapshot.Case
+					}
+					for _, c := range datasets[0].Manifest.Tasks {
+						if frozen[c.ID] != c {
+							t.Fatal("wrong native case snapshot", c.ID)
+						}
+					}
 				}
 			}
 		})

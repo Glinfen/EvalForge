@@ -144,6 +144,8 @@ def test_intent_precedes_rpc_and_response_loss_never_replays(tmp_path, monkeypat
     async def command(self, args, **kwargs):
         operation = args[0]
         calls.append(operation)
+        if operation == "start":
+            assert args == ["start", "--wait"]
         assert read_json(self.acp_intent)[operation] == "unknown"
         if operation == lost_operation:
             raise RuntimeError("injected unknown response")
@@ -152,7 +154,7 @@ def test_intent_precedes_rpc_and_response_loss_never_replays(tmp_path, monkeypat
     monkeypatch.setattr(DockerEnvironment, "_run_docker_compose_command", command)
     monkeypatch.setattr(adapter, "inventory", lambda *args, **kwargs: [])
     with pytest.raises(RuntimeError, match="unknown response"):
-        asyncio.run(env._run_docker_compose_command(["up", "-d"]))
+        asyncio.run(env._run_docker_compose_command(["up", "-d", "--wait"]))
     assert read_json(env.acp_intent)[lost_operation] == "unknown"
     with pytest.raises(RuntimeError, match="replay is forbidden"):
         asyncio.run(env._run_docker_compose_command(["up", "-d"]))

@@ -82,13 +82,14 @@ type BadCaseRevisionView struct {
 	Legacy     bool                     `json:"legacy"`
 }
 type BadCaseView struct {
-	ID                string              `json:"id"`
-	CurrentRevisionID string              `json:"current_revision_id"`
-	Revision          BadCaseRevisionView `json:"revision"`
-	Source            BadCaseSource       `json:"source"`
-	Evidence          []BadCaseEvidence   `json:"evidence"`
-	EvidenceCheckedAt time.Time           `json:"evidence_checked_at"`
-	Links             map[string]string   `json:"links"`
+	RegressionSets    []store.RegressionUse `json:"regression_sets"`
+	ID                string                `json:"id"`
+	CurrentRevisionID string                `json:"current_revision_id"`
+	Revision          BadCaseRevisionView   `json:"revision"`
+	Source            BadCaseSource         `json:"source"`
+	Evidence          []BadCaseEvidence     `json:"evidence"`
+	EvidenceCheckedAt time.Time             `json:"evidence_checked_at"`
+	Links             map[string]string     `json:"links"`
 }
 type BadCaseExport struct {
 	SchemaVersion    string              `json:"schema_version"`
@@ -462,7 +463,8 @@ func (s *Service) BadCase(ctx context.Context, id, revision string) (BadCaseView
 		v.Evidence = append(v.Evidence, e)
 	}
 	v.EvidenceCheckedAt = time.Now().UTC()
-	return v, nil
+	v.RegressionSets, err = st.BadCaseRegressionUses(ctx, id, revision)
+	return v, translate(err)
 }
 func badCaseLinks(v BadCaseSource) map[string]string {
 	links := map[string]string{"attempt": "/api/v2/attempts/" + v.AttemptID, "experiment": "/api/v2/experiments/" + v.ExperimentID}

@@ -10,6 +10,7 @@ import time
 import uuid
 
 from prepare_harbor_tasks import ROOT, catalog, install, json_bytes, write
+from acp_executor.catalog import AGENTS
 from acp_executor.evidence import digest
 from prepare_patchloop import vnext_source_path
 from verify_vnext_protocol import POSTGRES, cleanup, docker, save_record, submit
@@ -105,9 +106,10 @@ def main(args):
             write(proof, json_bytes({"state": "passed", "real_model": False, "stages": record["stages"], "images": images}))
             profile_base = json.loads((ROOT / "testdata/vnext/protocol/profile.json").read_text())
             profiles = []
-            for kind, version, adapter in (("codex", "0.157.1", "acp-codex-1"), ("patchloop", "0.1.0", "acp-patchloop-9b0db124ab79-1")):
+            for kind, (version, adapter) in AGENTS.items():
                 config = copy.deepcopy(profile_base)
                 config.update(agent_kind=kind, provider="fixture", model="fixture-model", credential_ref="ACP_FIXTURE_API_KEY", executor_image=images["executor_image"])
+                config["network"] = True  # The bundled native SWE-rebench verifier declares public access.
                 config["versions"].update(agent=version, adapter=adapter)
                 config["model_parameters"]["reasoning_effort"] = "high"
                 config["budget"].update(agent_ms=60000, verifier_ms=180000, hard_ms=300000, max_cost_usd="1.00")

@@ -113,6 +113,22 @@ func TestAssessmentPartialFreezeMetricSelectionAndConcurrentReplay(t *testing.T)
 	}
 	finishAssessmentRule(t, e, "0.10")
 	full := assessmentReport(t, e, "full", in)
+	exports := func(id string) map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, format := range []string{"markdown", "json"} {
+			file, err := e.s.AssessmentExport(e.ctx, id, format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[format] = string(file.Data)
+		}
+		return out
+	}
+	partialBytes, fullBytes := exports(partial.ID), exports(full.ID)
+	if !strings.Contains(partialBytes["markdown"], "（部分结果）") || !strings.Contains(partialBytes["json"], `"partial": true`) {
+		t.Fatal("partial export missing cutoff state")
+	}
 	s = full.Summaries[e.e.Run.Snapshot.ProfileID]
 	if s.F != 1 || s.P != 0 || s.SelectedCost.KnownUSD != "0.1" || s.OperationCost.KnownUSD != "0.1" || s.OtherCosts["deterministic_verification"].Coverage != "unknown" {
 		t.Fatal(s)
@@ -130,10 +146,21 @@ func TestAssessmentPartialFreezeMetricSelectionAndConcurrentReplay(t *testing.T)
 	assessmentRule(t, e, created.Body.ID, job, "0.20")
 	in.Selections = []service.AssessmentSelection{{SampleID: e.e.Attempt.TaskID, Metrics: []service.MetricOverride{{Metric: "cost.known_usd", GradeID: created.Body.ID, Reason: "corrected accounting"}}}}
 	changed := assessmentReport(t, e, "cost-replacement", in)
+	page, err := e.s.ReportHistory(e.ctx, in.ExperimentID, service.PageInput{Limit: 1})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != changed.ID || page.NextCursor == "" {
+		t.Fatal("sealed report history", page, err)
+	}
+	page, err = e.s.ReportHistory(e.ctx, in.ExperimentID, service.PageInput{Limit: 2, Cursor: page.NextCursor})
+	if err != nil || len(page.Items) != 2 || page.Items[0].ID != full.ID || page.Items[1].ID != partial.ID || !page.Items[1].Partial || page.NextCursor != "" {
+		t.Fatal("older sealed reports", page, err)
+	}
 	if changed.Summaries[e.e.Run.Snapshot.ProfileID].SelectedCost.KnownUSD != "0.2" || changed.Manifest.Items[0].Metric("cost.known_usd").DefaultGradeID != g.ID {
 		t.Fatal("metric selection", changed)
 	}
 	stableAssessment(t, e, full)
+	if !reflect.DeepEqual(partialBytes, exports(partial.ID)) || !reflect.DeepEqual(fullBytes, exports(full.ID)) || reflect.DeepEqual(fullBytes, exports(changed.ID)) {
+		t.Fatal("later scoring changed a sealed export or the new selection was ignored")
+	}
 	in.Selections = nil
 	var wg sync.WaitGroup
 	ids := make(chan string, 2)

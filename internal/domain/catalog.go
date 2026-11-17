@@ -16,6 +16,7 @@ type CatalogRegistration struct {
 type DatasetRegistration struct {
 	Manifest     ManifestV2 `json:"manifest"`
 	SourceSHA256 string     `json:"source_sha256"`
+	Role         string     `json:"dataset_role,omitempty" contract:"optional"`
 }
 type ProfileRegistration struct {
 	Name        string          `json:"name"`
@@ -68,6 +69,14 @@ type AcceptancePlan struct {
 	ManifestSHA256   string              `json:"manifest_sha256"`
 	Profiles         []AcceptanceProfile `json:"profiles"`
 	CaseIDs          []string            `json:"case_ids"`
+	RepeatCount      *int                `json:"repeat_count,omitempty" contract:"optional"`
+}
+
+func (p AcceptancePlan) PlannedRepeats() int {
+	if p.RepeatCount == nil {
+		return 1
+	}
+	return *p.RepeatCount
 }
 
 var CatalogName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@+-]{0,127}$`)
@@ -111,11 +120,13 @@ func (p Preparation) Validate(profile ProfileV2, now time.Time) error {
 	return nil
 }
 func (c CatalogRegistration) Validate(now time.Time) error {
-	if c.SchemaVersion != ProtocolV2 || len(c.Datasets)+len(c.Profiles)+len(c.Evaluators) == 0 || len(c.Datasets) > 50 || len(c.Profiles) > 50 || len(c.Evaluators) > 50 {
+	// The catalog file already has a 1 MiB bound. A dataset may register more
+	// verifier revisions than a single experiment can select.
+	if c.SchemaVersion != ProtocolV2 || len(c.Datasets)+len(c.Profiles)+len(c.Evaluators) == 0 || len(c.Datasets) > 50 || len(c.Profiles) > 50 {
 		return errors.New("invalid catalog registration")
 	}
 	for _, d := range c.Datasets {
-		if d.Manifest.Validate() != nil || !CatalogName.MatchString(d.Manifest.SuiteID) || !CatalogName.MatchString(d.Manifest.Revision) || !SHA256Pattern.MatchString(d.SourceSHA256) {
+		if d.Manifest.Validate() != nil || !CatalogName.MatchString(d.Manifest.SuiteID) || !CatalogName.MatchString(d.Manifest.Revision) || !SHA256Pattern.MatchString(d.SourceSHA256) || !OneOf(d.Role, "", "registered", "independent_evaluation", "development_source") {
 			return errors.New("invalid catalog dataset")
 		}
 		for _, item := range d.Manifest.Tasks {

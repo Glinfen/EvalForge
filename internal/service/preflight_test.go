@@ -76,6 +76,25 @@ func TestPreflightGates(t *testing.T) {
 		}},
 		{"wrong_case", "case_unavailable", func(_ *catalogState, in *PreflightInput, _ time.Time) { in.CaseIDs = []string{"not-in-dataset"} }},
 		{"evaluator", "evaluator_unavailable", func(d *catalogState, _ *PreflightInput, _ time.Time) { d.evaluators = nil }},
+		{"legacy_native_dataset", "native_dataset_upgrade_required", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			ev := &d.evaluators[0]
+			ev.Name = "harbor-native-verifier"
+			d.datasets[0].Manifest.Harbor = &domain.HarborInventory{}
+			d.datasets[0].Manifest.Tasks[0].VerifierRevision = ev.Name + "@" + ev.Revision
+		}},
+		{"superseded_native_image", "native_dataset_upgrade_required", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			ev := &d.evaluators[0]
+			ev.Name = "harbor-native-verifier"
+			ev.Config = json.RawMessage(`{"reward_mapping":"harbor_rewards_v1"}`)
+			d.datasets[0].Manifest.Harbor = &domain.HarborInventory{}
+			d.datasets[0].Manifest.Tasks[0].VerifierRevision = ev.Name + "@" + ev.Revision
+		}},
+		{"public_native_verifier", "native_network_required", func(d *catalogState, _ *PreflightInput, _ time.Time) {
+			ev := &d.evaluators[0]
+			ev.Name, ev.Network = "harbor-native-verifier", true
+			ev.Config = json.RawMessage(`{"reward_mapping":"harbor_rewards_v1"}`)
+			d.datasets[0].Manifest.Tasks[0].VerifierRevision = ev.Name + "@" + ev.Revision
+		}},
 		{"invalid_amount", "budget_invalid", func(_ *catalogState, in *PreflightInput, _ time.Time) { in.MaxTotalCostUSD = "NaN" }},
 		{"prepared", "template_unverified", func(d *catalogState, _ *PreflightInput, _ time.Time) {
 			d.preparations[d.profiles[0].ID].State = "prepared"
@@ -105,10 +124,13 @@ func TestAcceptanceIsNarrowException(t *testing.T) {
 	p := &d.profiles[0]
 	p.SourceKind = "real"
 	p.Config.AgentKind = "codex"
+	p.Config.PermissionMode = "codex_exec"
+	p.Config.Versions.Adapter = "acp-codex-swe-rebench-0.169.0-1"
 	p.Config.Model = "test-model"
 	p.Config.Provider = "fixture"
 	p.Config.CredentialRef = "SENSITIVE_FIXTURE_API_KEY"
 	prep := d.preparations[p.ID]
+	prep.Evidence.Versions = p.Config.Versions
 	prep.State = "prepared"
 	prep.Evidence.Source = "administrator"
 	prep.Evidence.Connectivity = "reachable"
@@ -123,6 +145,22 @@ func TestAcceptanceIsNarrowException(t *testing.T) {
 	if out := s.checkPreflight(in, d, now); !out.Ready || out.SourceKind != "real" {
 		t.Fatal(out)
 	}
+	p.Config.PermissionMode = "autonomous"
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "evaluation_mode_required") {
+		t.Fatal("acceptance bypassed the evaluation-mode gate", out)
+	}
+	p.Config.PermissionMode = "codex_exec"
+	in.RepeatCount = 3
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "acceptance_not_authorized") {
+		t.Fatal("single-run acceptance manifest authorized extra executions", out)
+	}
+	approved := 3
+	manifest.RepeatCount = &approved
+	if out := s.checkPreflight(in, d, now); !out.Ready || out.SampleCount != 3 {
+		t.Fatal("approved repeat selection", out)
+	}
+	manifest.RepeatCount = nil
+	in.RepeatCount = 1
 	in.AcceptanceManifestSHA256 = strings.Repeat("b", 64)
 	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "acceptance_not_authorized") {
 		t.Fatal(out)
@@ -135,6 +173,53 @@ func TestAcceptanceIsNarrowException(t *testing.T) {
 	s.DeploymentID = "mvp"
 	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "acceptance_not_authorized") {
 		t.Fatal(out)
+	}
+}
+
+func TestNativeWallBudgetFollowsSelectedRegressionCase(t *testing.T) {
+	d, in, now := catalogFixture(t)
+	origin := d.datasets[0]
+	origin.ID = "source"
+	origin.Manifest.Harbor = &domain.HarborInventory{Members: []domain.HarborMember{
+		{ID: in.CaseIDs[0], State: "prepared", RequiredWallMS: 8_250_000},
+	}}
+	d.datasets = append(d.datasets, origin)
+	d.datasets[0].Role = domain.RegressionRole
+	d.datasets[0].Members = map[string]domain.RegressionMember{
+		in.CaseIDs[0]: {TaskDatasetVersionID: origin.ID, TaskManifestSHA256: origin.ManifestSHA256},
+	}
+	s := &Service{}
+	if result := s.checkPreflight(in, d, now); !hasIssue(result, "native_deadline_short") || hasIssue(result, "native_network_required") {
+		t.Fatal(result)
+	}
+	d.profiles[0].Config.Budget.HardMS = 9_000_000
+	if result := s.checkPreflight(in, d, now); !result.Ready {
+		t.Fatal(result)
+	}
+}
+
+func TestRepeatPreflightBudgetAndSampleLimit(t *testing.T) {
+	d, in, now := catalogFixture(t)
+	d.profiles[0].Config.Budget.MaxCostUSD = "0.10"
+	in.RepeatCount, in.MaxTotalCostUSD = 3, "0.30"
+	s := &Service{}
+	if out := s.checkPreflight(in, d, now); !out.Ready || out.SampleCount != 3 || out.RepeatPolicy == nil {
+		t.Fatal(out)
+	}
+	in.MaxTotalCostUSD = "0.29"
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "total_budget_exceeded") {
+		t.Fatal("budget missed repeated runs", out)
+	}
+	in.MaxTotalCostUSD, in.RepeatCount = "", domain.MaxExperimentSamples
+	if out := s.checkPreflight(in, d, now); !out.Ready || out.SampleCount != 100 {
+		t.Fatal(out)
+	}
+	in.CaseIDs = append(in.CaseIDs, "another-case")
+	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "sample_limit") || out.SampleCount != 200 {
+		t.Fatal(out)
+	}
+	if _, err := normalizeExperiment(ExperimentInput{PreflightInput: in}); err == nil {
+		t.Fatal("oversized experiment accepted at submission")
 	}
 }
 func TestCatalogRedactsPrivateConfiguration(t *testing.T) {

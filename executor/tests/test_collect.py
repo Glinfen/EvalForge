@@ -360,6 +360,21 @@ def test_collection_rejects_quota_and_symlink(tmp_path, monkeypatch):
     assert "quota_exceeded" in m["reasons"] and m["coverage"] == "gapped"
 
 
+def test_optional_evidence_failure_preserves_actual_verifier_reward(tmp_path):
+    run, _ = setup_run(tmp_path)
+    shared = tmp_path / "shared"
+    record = {"schema": "acp.verifier/2", "state": "succeeded", "rewards": {"reward": 0.75}}
+    (shared / "verifier-record.json").write_text(json.dumps(record))
+    (shared / "spool").mkdir()
+    (shared / "spool/optional.jsonl").write_bytes(b"invalid-json\n")
+    result = collect(tmp_path, run)
+    assert result["coverage"] == "gapped" and result["reasons"] == ["optional_evidence_unavailable"]
+    items = {a["artifact"]["role"]: a for a in result["artifacts"]}
+    assert set(items) == {"verifier_record", "trace_manifest"}
+    assert json.loads((tmp_path / items["verifier_record"]["source_path"]).read_bytes()) == record
+    assert collect(tmp_path, run) == result
+
+
 def test_platform_spool_is_separate_and_sequential(tmp_path):
     run, _ = setup_run(tmp_path, "fake")
     shared = tmp_path / "shared"

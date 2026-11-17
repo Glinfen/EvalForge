@@ -139,6 +139,16 @@ type EvaluatorRevision struct {
 	Network      bool            `json:"network"`
 	UsesModel    bool            `json:"uses_model"`
 }
+
+const HarborRewards = "harbor_rewards_v1"
+
+func (e EvaluatorRevision) NativeHarborVerifier() bool {
+	var cfg struct {
+		RewardMapping string `json:"reward_mapping"`
+	}
+	return e.Name == "harbor-native-verifier" && json.Unmarshal(e.Config, &cfg) == nil && cfg.RewardMapping == HarborRewards
+}
+
 type GradeRun struct {
 	ID                  string          `json:"id"`
 	AttemptID           string          `json:"attempt_id"`

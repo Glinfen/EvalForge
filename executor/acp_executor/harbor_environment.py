@@ -7,15 +7,18 @@ are added. The upstream destructive startup `down` is deliberately suppressed.
 
 import asyncio
 import importlib.metadata
+import os
 from pathlib import Path
 
 from harbor.environments.base import ExecResult
 from harbor.environments.docker.docker import DockerEnvironment
+from harbor.environments.docker.compose_env import merge_compose_env
 
 from acp_executor import HARBOR_VERSION
 from acp_executor.evidence import atomic_json, barrier, claim, event
 from acp_executor.identity import Owner, fixed_image
-from acp_executor.resources import Docker, OwnershipError, inventory
+from acp_executor.native import dataset_verifier, literal_task_env, resource_limits, workspace_path
+from acp_executor.resources import Docker, OwnershipError, check_resource, inventory
 
 
 class HarborEnvironment(DockerEnvironment):
@@ -40,10 +43,10 @@ class HarborEnvironment(DockerEnvironment):
                 or kwargs.get("mounts") or kwargs.get("persistent_env")):
             raise ValueError("unsupported runtime override")
         directory = Path(kwargs["environment_dir"])
-        if any(directory.glob("*compose*")):
+        if (directory / "docker-compose.yaml").is_file():
             raise ValueError("task-supplied Compose is outside the lifecycle gate")
         config = kwargs["task_env_config"]
-        if (config.os.value != "linux" or config.env or config.gpus or config.tpu
+        if (config.os.value != "linux" or not literal_task_env(config.env) or config.gpus or config.tpu
                 or config.mcp_servers or config.network_mode.value != "public"):
             raise ValueError("unsupported task environment")
         # The fixture uses an internal Docker network. Do not trigger Harbor's
@@ -52,16 +55,25 @@ class HarborEnvironment(DockerEnvironment):
             if policy is not None and policy.network_mode.value != "public":
                 raise ValueError("dynamic networks/sidecars are outside this gate")
         fixed_image(config.docker_image)
-        if acp_policy is not None and (set(acp_policy) != {"network", "workspace", "agent_kind", "agent_version", "patchloop_source"}
+        native = (acp_policy or {}).get("native")
+        policy_keys = {"network", "workspace", "agent_kind", "agent_version", "patchloop_source"}
+        if acp_policy is not None and (set(acp_policy) != (policy_keys | {"native"} if native else policy_keys)
                 or type(acp_policy["network"]) is not bool or acp_policy["agent_kind"] not in {"codex", "patchloop"}
-                or acp_policy["workspace"] != "/workspace/repo"):
+                or acp_policy["workspace"] != (workspace_path(native["workspace"]) if native else "/workspace/repo")):
             raise ValueError("unregistered runtime policy")
         real = acp_policy is not None
         cpus, memory, pids = (1, 2048, 256) if real else (0.5, 256, 64)
-        internal = not (real and self.acp_role == "agent" and acp_policy["network"])
+        if native:
+            cpus, memory = resource_limits(native["cpus"], native["memory_mb"])
+        self.acp_agent_env = {}
+        internal = not (real and acp_policy["network"] and (self.acp_role == "agent" or dataset_verifier(native)))
         kwargs.update(override_cpus=cpus, override_memory_mb=memory, auto_mounting=True)
         project = self.acp_owner.project(self.acp_role)
         super().__init__(session_id=project, keep_containers=True, **kwargs)
+        if dataset_verifier(native):
+            # The task's own healthcheck, artifact hooks and verifier use its
+            # image USER. Harbor scopes the prepared agent UID around setup/run.
+            self.default_user = native["default_user"]
         if self._enable_egress_control:
             raise ValueError("unregistered sidecar")
         mounts = []
@@ -95,7 +107,7 @@ class HarborEnvironment(DockerEnvironment):
                 "security_opt": ["no-new-privileges:true"], "restart": "no",
                 "pull_policy": "never", "working_dir": acp_policy["workspace"] if real else "/tmp",
                 **({"environment": {"CODEX_HOME": "/installed-agent/codex-home"}}
-                   if real and self.acp_role == "agent" and acp_policy["agent_kind"] == "codex" else {}),
+                   if real and not dataset_verifier(native) and self.acp_role == "agent" and acp_policy["agent_kind"] == "codex" else {}),
                 "volumes": [{"type": "volume", "source": "scratch", "target": "/scratch"}],
                 "networks": ["default"],
             }},
@@ -108,6 +120,12 @@ class HarborEnvironment(DockerEnvironment):
     def _docker_compose_paths(self) -> list[Path]:
         # Appending per instance survives Trial's clearing extra_docker_compose.
         return [*super()._docker_compose_paths, self.acp_overlay]
+
+    def _compose_env_vars(self, include_os_env=True):
+        # These managed templates only interpolate Harbor's infrastructure
+        # variables. Harbor supplies task env to the guest at startup and exec.
+        return merge_compose_env(base_env=os.environ if include_os_env else None,
+                                 infra_env=self._compose_infra_env_vars(), logger=self.logger)
 
     async def start(self, force_build: bool):
         if (self.acp_shared / "watchdog-stop.json").exists():
@@ -122,9 +140,25 @@ class HarborEnvironment(DockerEnvironment):
         if image["Config"].get("Volumes"):
             raise ValueError("implicit anonymous image volumes are not supported")
         if self.acp_policy:
+            from acp_executor.catalog import CODEX_BINARY_DIGESTS
             labels = image["Config"].get("Labels") or {}
+            native = self.acp_policy.get("native")
+            if native and (labels.get("acp.native_source") != native["source_sha256"]
+                           or image["Config"].get("WorkingDir") != native["workspace"]):
+                raise ValueError("native image belongs to a different source or workspace")
+            if dataset_verifier(native):
+                if labels.get("acp.native_runtime") != native.get("image_contract", "harbor-verifier-1") or labels.get("acp.native_user") != native["default_user"]:
+                    raise ValueError("native verifier image metadata differs; rebuild the bound task image")
+                original_env = dict(item.split("=", 1) for item in (image["Config"].get("Env") or []) if "=" in item)
+                original_env.update(self._startup_env())
+                self.acp_agent_env = {"HOME": "/tmp/acp-home",
+                    "PATH": "/opt/acp/codex/bin:/opt/acp/codex/codex-path:" + original_env.get("PATH", "/usr/local/bin:/usr/bin:/bin")}
+                if self.acp_policy["agent_kind"] == "codex":
+                    self.acp_agent_env["CODEX_HOME"] = "/installed-agent/codex-home"
+            codex_version = labels.get("acp.codex_version")
             if (labels.get("acp.patchloop_source") != self.acp_policy["patchloop_source"]
-                    or labels.get("acp.codex_version") != "0.157.1"):
+                    or codex_version not in CODEX_BINARY_DIGESTS
+                    or (self.acp_policy["agent_kind"] == "codex" and codex_version != self.acp_policy["agent_version"])):
                 raise ValueError("task image lacks the pinned agent toolchain")
         self.acp_plan["image_id"] = image["Id"]
         # Refuse any stale resource rather than calling Harbor's startup down.
@@ -134,21 +168,18 @@ class HarborEnvironment(DockerEnvironment):
         event(self.acp_shared, self.acp_role, "environment_planned", plan=self.acp_plan)
         await super().start(force_build=False)
         if self.acp_policy and self.acp_role == "agent" and self.acp_policy["agent_kind"] == "codex":
-            from acp_executor.catalog import CODEX_BINARY_SHA256
-            home = await self.exec("mkdir -p /installed-agent/codex-home", timeout_sec=10)
-            if home.return_code:
-                raise ValueError("Codex home is not writable")
-            executable = await self.exec("command -v codex", timeout_sec=10)
-            if executable.return_code or (executable.stdout or "").strip() != "/opt/acp/codex/bin/codex":
-                raise ValueError("Codex executable is not the pinned binary")
-            fingerprint = await self.exec("sha256sum /opt/acp/codex/bin/codex", timeout_sec=15)
-            if fingerprint.return_code or not (fingerprint.stdout or "").startswith(CODEX_BINARY_SHA256 + " "):
-                raise ValueError("preinstalled Codex fingerprint mismatch")
-            # Harbor's native adapter parses merged stdout/stderr too. Require
-            # clean output so a warning cannot trigger its installer fallback.
-            version = await self.exec("codex --version", timeout_sec=10)
-            if version.return_code or (version.stdout or "").strip() != "codex-cli " + self.acp_policy["agent_version"]:
-                raise ValueError("preinstalled Codex version mismatch; runtime install is forbidden")
+            with self.with_default_user("10001:10001"), self.scoped_exec_env({}):
+                await self._check_codex(CODEX_BINARY_DIGESTS[codex_version])
+
+    async def _check_codex(self, expected_digest):
+        # The caller is already inside Harbor's environment build deadline.
+        binary = "/opt/acp/codex/bin/codex"
+        version = await self.exec(
+            f'test "$(command -v codex)" = {binary} && '
+            f"printf '%s  %s\\n' {expected_digest} {binary} | sha256sum --check --status && "
+            "mkdir -p /installed-agent/codex-home && codex --version")
+        if version.return_code or (version.stdout or "").strip() != "codex-cli " + self.acp_policy["agent_version"]:
+            raise ValueError("preinstalled Codex executable, version or home differs from the prepared image")
 
     async def _run_docker_compose_command(self, command: list[str], **kwargs) -> ExecResult:
         if command[0] == "down":
@@ -162,7 +193,7 @@ class HarborEnvironment(DockerEnvironment):
             # Split up for durable operation boundaries; reuse Compose itself.
             # No operation is retried, including errors with unknown outcomes.
             for operation, args in (("create", ["create", "--no-build", "--pull", "never"]),
-                                    ("start", ["start", "--wait", "--wait-timeout", "30"])):
+                                    ("start", ["start", "--wait"] if "--wait" in command else ["start"])):
                 await barrier(self.acp_shared, f"{self.acp_role}.before_{operation}", self.acp_barrier)
                 if (self.acp_shared / "watchdog-stop.json").exists():
                     raise RuntimeError("supervisor watchdog sealed resource creation")
@@ -185,6 +216,49 @@ class HarborEnvironment(DockerEnvironment):
                 return ExecResult(return_code=0, stdout="", stderr="")
             await self._assert_owned()
         return await super()._run_docker_compose_command(command, **kwargs)
+
+    def scoped_exec_env(self, env):
+        # Pinned Harbor enters this scope only for agent setup and execution.
+        return super().scoped_exec_env({**self.acp_agent_env, **(env or {})})
+
+    async def upload_dir(self, source_dir, target_dir):
+        native = (self.acp_policy or {}).get("native")
+        verifier_tests = native and target_dir == "/tests"
+        if verifier_tests and not dataset_verifier(native) and self.acp_role == "agent" and not self.acp_plan["network_internal"]:
+            if self.acp_plan.get("verifier_disconnect") != "confirmed":
+                raise OwnershipError("native verifier upload requires isolated networking")
+        await super().upload_dir(source_dir, target_dir)
+        if verifier_tests and not dataset_verifier(native):
+            # Some native harnesses create helper files beside the uploaded tests.
+            # Root owns the supplied files; the sticky directory permits new files.
+            result = await self.exec('test ! -L /tests && chown 0:10001 /tests && chmod 1770 /tests',
+                                     user="root", timeout_sec=10)
+            if result.return_code:
+                raise ValueError("native verifier scratch directory unavailable")
+
+    async def isolate_shared_verifier(self):
+        """Fence egress before Harbor uploads or executes the shared verifier."""
+        if self.acp_plan["network_internal"]:
+            return
+        await self._assert_owned()
+        docker = Docker()
+        plan = self.acp_plan
+        network = await asyncio.to_thread(docker.inspect, "network", plan["names"]["network"])
+        container = await asyncio.to_thread(docker.inspect, "container", plan["names"]["container"])
+        for kind, resource in (("network", network), ("container", container)):
+            if resource is None:
+                raise OwnershipError("shared verification environment disappeared")
+            check_resource(self.acp_owner, plan, kind, resource)
+        # On an unknown response the reconciler can clean either owned topology.
+        plan["verifier_disconnect"] = "requested"
+        atomic_json(self.acp_intent, plan)
+        await asyncio.to_thread(docker.run, "network", "disconnect", network["Id"], container["Id"])
+        observed = await asyncio.to_thread(docker.inspect, "container", container["Id"])
+        if observed is None or observed["NetworkSettings"]["Networks"]:
+            raise OwnershipError("shared verifier is still connected")
+        plan["verifier_disconnect"] = "confirmed"
+        atomic_json(self.acp_intent, plan)
+        await self._assert_owned()
 
     async def _assert_owned(self):
         # Harbor can invoke finalization even when startup failed. In particular,

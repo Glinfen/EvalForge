@@ -264,6 +264,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v2/assessments/{id}/report": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["export-assessment-report"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v2/attempts/{id}": {
     parameters: {
       query?: never;
@@ -488,6 +504,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v2/experiments/{id}/assessments": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["list-sealed-assessments"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v2/experiments/{id}/samples": {
     parameters: {
       query?: never;
@@ -530,6 +562,22 @@ export interface paths {
     get?: never;
     put?: never;
     post: operations["preflight-v2"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/regression-sets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["publish-regression-set"];
     delete?: never;
     options?: never;
     head?: never;
@@ -696,12 +744,16 @@ export interface components {
     AssessmentManifest: {
       /** Format: date-time */
       cutoff: string;
+      dataset?: components["schemas"]["DatasetSelection"];
       experiment_id: string;
       items: components["schemas"]["AssessmentItem"][] | null;
       operations: components["schemas"]["Operation"][] | null;
       partial: boolean;
       profile_ids: string[] | null;
       protocol: components["schemas"]["Protocol"];
+      /** Format: int64 */
+      repeat_count?: number;
+      repeat_policy?: components["schemas"]["RepeatPolicy"];
       rules_version: string;
       schema: string;
       selection_policy: string;
@@ -994,6 +1046,7 @@ export interface components {
       links: {
         [key: string]: string;
       };
+      regression_sets: components["schemas"]["RegressionUse"][] | null;
       revision: components["schemas"]["BadCaseRevisionView"];
       source: components["schemas"]["BadCaseSource"];
     };
@@ -1182,6 +1235,23 @@ export interface components {
       transition:
         "pending" | "unchanged" | "pass_to_fail" | "fail_to_pass" | "changed";
     };
+    CaseRepeats: {
+      case_id: string;
+      case_revision: string;
+      /** @enum {string} */
+      classification: "all_pass" | "all_fail" | "mixed" | "incomplete";
+      complete_cost_usd: components["schemas"]["RepeatRange"];
+      end_to_end_ms: components["schemas"]["RepeatRange"];
+      /** Format: int64 */
+      fail_count: number;
+      /** Format: int64 */
+      pass_count: number;
+      /** Format: int64 */
+      planned_repeats: number;
+      valid_pass_rate: components["schemas"]["Rate"];
+      /** Format: int64 */
+      valid_repeats: number;
+    };
     CaseSummary: {
       difficulty: string;
       fixture_sha256: string;
@@ -1189,11 +1259,23 @@ export interface components {
       id: string;
       task_type: string;
     };
+    CatalogCase: {
+      baseline_sha256: string;
+      environment_image: string;
+      id: string;
+      instruction: string;
+      verifier_revision: string;
+    };
     CatalogDataset: {
       case_ids: string[] | null;
+      cases: components["schemas"]["CatalogCase"][] | null;
+      dataset_role: string;
+      harbor?: components["schemas"]["HarborInventory"];
       id: string;
       manifest_sha256: string;
       name: string;
+      /** Format: int64 */
+      regression_number?: number;
       revision: string;
     };
     CatalogEvaluator: {
@@ -1271,6 +1353,11 @@ export interface components {
       /** Format: double */
       valid_pass_rate_delta_pp: number | null;
     };
+    ConfigurationDifference: {
+      baseline: unknown;
+      candidate: unknown;
+      field: string;
+    };
     Cost: {
       coverage_state: string;
       known_cost_usd: string;
@@ -1294,6 +1381,15 @@ export interface components {
       source_kind: string;
       state: string;
       task_id: string;
+    };
+    DatasetSelection: {
+      dataset_role: string;
+      id: string;
+      manifest_sha256: string;
+      members?: components["schemas"]["RegressionMember"][] | null;
+      name: string;
+      parent_dataset_version_id?: string;
+      revision: string;
     };
     DatasetView: {
       /**
@@ -1395,6 +1491,7 @@ export interface components {
       purpose: "normal" | "acceptance";
       /**
        * Format: int64
+       * @description One run, or at least three independent repeats; at most 100 samples per experiment.
        * @default 1
        */
       repeat_count: number;
@@ -1411,6 +1508,32 @@ export interface components {
       readonly $schema?: string;
       items: components["schemas"]["ExperimentView"][] | null;
       next_cursor?: string;
+    };
+    ExperimentPlan: {
+      acceptance_manifest_sha256?: string;
+      case_ids: string[] | null;
+      dataset?: components["schemas"]["DatasetSelection"];
+      /** Format: uuid */
+      dataset_version_id: string;
+      max_total_cost_usd?: string;
+      name?: string;
+      profile_ids: string[] | null;
+      protocol?: components["schemas"]["Protocol"];
+      /**
+       * @default normal
+       * @enum {string}
+       */
+      purpose: "normal" | "acceptance";
+      /**
+       * Format: int64
+       * @description One run, or at least three independent repeats; at most 100 samples per experiment.
+       * @default 1
+       */
+      repeat_count: number;
+      repeat_policy?: components["schemas"]["RepeatPolicy"];
+      require_cost_limit?: boolean;
+      require_live_trace?: boolean;
+      require_native_trace?: boolean;
     };
     ExperimentProgress: {
       /** Format: int64 */
@@ -1438,7 +1561,7 @@ export interface components {
       evaluation_protocol: components["schemas"]["EvaluationPlan"];
       id: string;
       name: string;
-      plan: components["schemas"]["ExperimentInput"];
+      plan: components["schemas"]["ExperimentPlan"];
       profile_ids: string[] | null;
       progress: components["schemas"]["ExperimentProgress"];
       /** @description Execution progress using latest attempts; not a sealed quality assessment */
@@ -1447,6 +1570,38 @@ export interface components {
       source_kind: string;
       /** @enum {string} */
       state: "running" | "completed" | "cancelled";
+    };
+    FixedReport: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/FixedReport.json
+       */
+      readonly $schema?: string;
+      comparison: components["schemas"]["Comparison"] | null;
+      configuration_differences:
+        components["schemas"]["ConfigurationDifference"][] | null;
+      configurations: {
+        [key: string]: components["schemas"]["PublicConfiguration"];
+      };
+      dataset_role: string;
+      evidence_links: components["schemas"]["ReportLink"][] | null;
+      experiment_operation_costs: {
+        [key: string]: components["schemas"]["Cost"];
+      };
+      id: string;
+      limitations: string[] | null;
+      manifest: components["schemas"]["AssessmentManifest"];
+      manifest_sha256: string;
+      operation_in_progress: boolean;
+      outcomes: {
+        [key: string]: components["schemas"]["Outcome"];
+      };
+      provisional: boolean;
+      schema: string;
+      summaries: {
+        [key: string]: components["schemas"]["Summary"];
+      };
     };
     GradeCreated: {
       /**
@@ -1508,6 +1663,23 @@ export interface components {
       scores: components["schemas"]["Score"][] | null;
       state: string;
       trigger: string;
+    };
+    HarborInventory: {
+      members: components["schemas"]["HarborMember"][] | null;
+      revision?: string;
+      source: string;
+    };
+    HarborMember: {
+      id: string;
+      reason?: string;
+      replay: boolean;
+      /** Format: int64 */
+      required_wall_ms?: number;
+      source_sha256?: string;
+      split?: string;
+      state: string;
+      upstream_ref?: string;
+      verifier_mode?: string;
     };
     HealthOutputBody: {
       /**
@@ -1647,6 +1819,12 @@ export interface components {
        * @enum {string}
        */
       purpose: "normal" | "acceptance";
+      /**
+       * Format: int64
+       * @description One run, or at least three independent repeats; at most 100 samples per experiment.
+       * @default 1
+       */
+      repeat_count: number;
       require_cost_limit?: boolean;
       require_live_trace?: boolean;
       require_native_trace?: boolean;
@@ -1663,6 +1841,7 @@ export interface components {
       errors: components["schemas"]["CheckIssue"][] | null;
       purpose: string;
       ready: boolean;
+      repeat_policy?: components["schemas"]["RepeatPolicy"];
       /** Format: int64 */
       sample_count: number;
       scope: string[] | null;
@@ -1752,6 +1931,101 @@ export interface components {
       reason: string;
       /** Format: double */
       value: number | null;
+    };
+    RegressionInput: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/RegressionInput.json
+       */
+      readonly $schema?: string;
+      /** Format: uuid */
+      bad_case_id: string;
+      /** Format: uuid */
+      bad_case_revision_id: string;
+      expected_behavior: string;
+      /** @description New set name. For a revision, supply parent_dataset_version_id instead. */
+      name?: string;
+      /** Format: uuid */
+      parent_dataset_version_id?: string;
+      /** @description Reviewer confirmed executable input, environment, expected behavior and verifier. */
+      reviewed: boolean;
+      /** @enum {string} */
+      selection: "original" | "registered";
+      task_case_id?: string;
+      /** Format: uuid */
+      task_dataset_version_id?: string;
+    };
+    RegressionMember: {
+      bad_case_id: string;
+      bad_case_revision_id: string;
+      case_id: string;
+      expected_behavior: string;
+      original_attempt_id: string;
+      original_experiment_id: string;
+      selection: string;
+      source_sha256: string;
+      task_dataset_version_id: string;
+      task_manifest_sha256: string;
+    };
+    RegressionPublished: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/RegressionPublished.json
+       */
+      readonly $schema?: string;
+      case_ids: string[] | null;
+      dataset_version_id: string;
+      name: string;
+      revision: string;
+    };
+    RegressionUse: {
+      case_id: string;
+      dataset_version_id: string;
+      /** @description Up to ten most recent experiments that selected this member. */
+      experiment_ids: string[] | null;
+      name: string;
+      revision: string;
+    };
+    RepeatPolicy: {
+      cache: string;
+      concurrency: string;
+      enqueue_order: string;
+      workspace: string;
+    };
+    RepeatRange: {
+      max: string | null;
+      min: string | null;
+      /** Format: int64 */
+      n_valid: number;
+    };
+    RepeatSummary: {
+      /** Format: double */
+      case_weighted_valid_pass_rate: number | null;
+      cases: components["schemas"]["CaseRepeats"][] | null;
+      /** Format: int64 */
+      cases_with_valid_repeats: number;
+      classifications: {
+        [key: string]: number;
+      };
+      grading_coverage: components["schemas"]["Rate"];
+      run_weighted_valid_pass_rate: components["schemas"]["Rate"];
+    };
+    ReportLink: {
+      id: string;
+      kind: string;
+      url: string;
+    };
+    ReportPage: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/ReportPage.json
+       */
+      readonly $schema?: string;
+      items: components["schemas"]["SealedReport"][] | null;
+      next_cursor?: string;
     };
     Result: {
       agent_outcome: string | null;
@@ -1844,6 +2118,13 @@ export interface components {
       value: unknown;
       value_type: string;
     };
+    SealedReport: {
+      /** Format: date-time */
+      cutoff: string;
+      id: string;
+      manifest_sha256: string;
+      partial: boolean;
+    };
     SubmitInput: {
       /**
        * Format: uri
@@ -1883,6 +2164,7 @@ export interface components {
       };
       planned_pass_rate: components["schemas"]["Rate"];
       provisional_planned_pass_rate: components["schemas"]["Rate"];
+      repeats?: components["schemas"]["RepeatSummary"];
       selected_attempt_known_cost_usd: components["schemas"]["Cost"];
       valid_pass_rate: components["schemas"]["Rate"];
     };
@@ -3574,6 +3856,108 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AssessmentReport"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  "export-assessment-report": {
+    parameters: {
+      query?: {
+        format?: "markdown" | "json";
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deterministic export of a sealed assessment */
+      200: {
+        headers: {
+          "Cache-Control"?: string;
+          "Content-Disposition"?: string;
+          "Content-Type"?: string;
+          ETag?: string;
+          "X-Content-Type-Options"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FixedReport"];
+          "text/markdown": string;
         };
       };
       /** @description Bad Request */
@@ -5409,6 +5793,103 @@ export interface operations {
       };
     };
   };
+  "list-sealed-assessments": {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReportPage"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
   "list-experiment-samples": {
     parameters: {
       query?: {
@@ -5623,6 +6104,104 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PreflightView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  "publish-regression-set": {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RegressionInput"];
+      };
+    };
+    responses: {
+      /** @description Accepted */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RegressionPublished"];
         };
       };
       /** @description Bad Request */

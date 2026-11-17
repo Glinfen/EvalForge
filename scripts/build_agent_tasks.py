@@ -8,7 +8,7 @@ import subprocess
 from prepare_agent_tools import prepare
 from prepare_patchloop import prepare_vnext, vnext_source_path
 from prepare_patchloop_eval import prepare as prepare_evaluation
-from prepare_harbor_tasks import DEFAULT_BINDINGS, EVALUATION_PROFILES, ROOT, evaluation_profiles, json_bytes, materialize, write
+from prepare_harbor_tasks import DEFAULT_BINDINGS, EVALUATION_PROFILES, ROOT, evaluation_profiles, json_bytes, materialize, prepare_native_example, write
 from acp_executor.catalog import load_provider_bindings
 from acp_executor.identity import fixed_image
 
@@ -55,8 +55,9 @@ def build(args):
         raise ValueError("toolchain image changed during build")
     images = {}
     prepared = {}
-    for suite, folder in (("mvp", "harbor-mvp"), ("real", "real-subset")):
-        template = ROOT / "datasets" / folder
+    if not args.skip_example_tasks:
+        from native_task_images import ImageBuilder
+        template = ROOT / "datasets/harbor-mvp"
         definition = json.loads((template / "manifest.json").read_text("utf-8"))
         selected = {}
         for case in definition["tasks"]:
@@ -64,15 +65,17 @@ def build(args):
             selected[case["id"]] = compile("task-" + case["id"].lower(), directory / "Dockerfile", directory,
                 "--build-arg", "AGENT_TOOLS_IMAGE=" + tools_ref)
         images.update(selected)
-        target = output / "prepared" / suite
-        if target.exists():
-            raise ValueError("use a new build tag for new materialization")
-        prepared[suite] = materialize(template, selected, target)
+        prepared["mvp"] = materialize(template, selected, output / "prepared/mvp")
+        prepared["real"] = prepare_native_example(ROOT / "datasets/real-subset", output / "prepared/real",
+                                                   builder=ImageBuilder(tools, []))
+        images.update({case["id"]: case["environment_image"] for case in prepared["real"]["manifest"]["tasks"]})
     binding_args = ["--build-arg", "AGENT_BINDINGS=" + build_bindings.relative_to(ROOT).as_posix()]
     executor = compile("executor", ROOT / "docker/executor.Dockerfile", ROOT, "--target", "runtime", *binding_args)
     verification = compile("executor-verify", ROOT / "docker/executor.Dockerfile", ROOT, "--target", "verification", *binding_args)
     result = {"runner_image": runner, "tools_image": tools, "executor_image": executor, "patchloop_source": str(patchloop_source),
-              "verification_image": verification, "task_images": images, "prepared_root": str(output / "prepared")}
+              "verification_image": verification, "task_images": images}
+    if prepared:
+        result["prepared_root"] = str(output / "prepared")
     template = json.loads(EVALUATION_PROFILES.read_bytes())
     if not args.cli_only and template["config"]["provider"] in bindings["providers"]:
         profiles = output / "profiles.json"
@@ -85,8 +88,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runner-image", required=True)
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--skip-example-tasks", action="store_true",
+                        help="build the shared agent tools and executor for native Harbor dataset imports")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--patchloop-eval-source", type=Path, help="PatchLoop checkout with the pinned benchmark entry points, or use the prepared bundle")
+    mode.add_argument("--patchloop-eval-source", type=Path, help="PatchLoop Git repository containing the pinned runtime commit; omit to reuse the verified bundle")
     mode.add_argument("--cli-only", action="store_true", help="build task images for the interactive CLI without the evaluation driver")
     parser.add_argument("--bindings", type=Path, help="reviewed provider TOML or JSON catalog; defaults to the frozen DeepSeek evaluation connection")
     build(parser.parse_args())

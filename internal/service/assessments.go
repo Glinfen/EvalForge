@@ -55,7 +55,7 @@ func normalizeAssessment(in AssessmentInput) (AssessmentInput, error) {
 	if in.BaselineProfileID != "" && !domain.ValidID(in.BaselineProfileID) {
 		return in, problem(422, "invalid_input", "invalid baseline profile")
 	}
-	if len(in.Selections) > 100 {
+	if len(in.Selections) > domain.MaxExperimentSamples {
 		return in, problem(422, "selection_limit", "at most 100 planned samples")
 	}
 	// Copy before sorting so callers' retry payloads are never mutated.
@@ -176,6 +176,15 @@ func (s *Service) assessmentManifest(ctx context.Context, st *store.Store, in As
 		return m, err
 	}
 	m.Protocol = plan.Protocol.Defaults()
+	var experimentPlan ExperimentPlan
+	if err = json.Unmarshal(experiment.Plan, &experimentPlan); err != nil {
+		return m, err
+	}
+	if experimentPlan.RepeatCount > 1 {
+		m.RulesVersion = evaluation.RepeatAggregateVersion
+		m.RepeatCount, m.RepeatPolicy = experimentPlan.RepeatCount, experimentPlan.RepeatPolicy
+	}
+	m.Dataset = experimentPlan.Dataset
 	m.ProfileIDs = experiment.ProfileIDs
 	if in.BaselineProfileID != "" {
 		if len(m.ProfileIDs) != 2 || m.ProfileIDs[0] != in.BaselineProfileID && m.ProfileIDs[1] != in.BaselineProfileID {

@@ -11,10 +11,12 @@ import {
   Tabs,
 } from "antd";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { api, Model, poll, result } from "../api/client";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { api, download, Model, poll, result } from "../api/client";
+import { datasetRole } from "../components/RegressionSet";
 import { useAction } from "../api/actions";
 import { Failure, Pager, Status, Technical } from "../components/Common";
+import RepeatResults from "../components/RepeatResults";
 import BadCaseDrawer, {
   categories,
   caseStatuses,
@@ -25,8 +27,9 @@ export default function ExperimentDetail() {
     [pages, setPages] = useState([""]),
     [casePages, setCasePages] = useState([""]),
     [bucket, setBucket] = useState(""),
-    [tab, setTab] = useState("samples"),
+    [tab, setTab] = useState(search.has("assessment") ? "compare" : "samples"),
     [partial, setPartial] = useState(false),
+    [downloadError, setDownloadError] = useState<unknown>(),
     [selectedCase, setSelectedCase] = useState(""),
     [caseState, setCaseState] = useState<
       "open" | "triaged" | "resolved" | undefined
@@ -61,6 +64,19 @@ export default function ExperimentDetail() {
   const profile = (id: string) =>
     catalog.data?.profiles?.find((p) => p.id === id)?.name || "已登记配置";
   const assessment = search.get("assessment") || "";
+  const history = useInfiniteQuery({
+    queryKey: ["sealed-assessments", id],
+    initialPageParam: "",
+    queryFn: ({ pageParam }) =>
+      result(
+        api.GET("/api/v2/experiments/{id}/assessments", {
+          params: { path: { id }, query: { cursor: pageParam } },
+        }),
+      ),
+    getNextPageParam: (page) => page.next_cursor || undefined,
+    enabled: tab === "compare",
+  });
+  const fixedReports = history.data?.pages.flatMap((p) => p.items || []) || [];
   const report = useQuery({
     queryKey: ["report", id, assessment],
     queryFn: () =>
@@ -76,7 +92,8 @@ export default function ExperimentDetail() {
             }),
           ),
     refetchInterval: (q) =>
-      !assessment && (data.data?.state === "running" || q.state.data?.operation_in_progress)
+      !assessment &&
+      (data.data?.state === "running" || q.state.data?.operation_in_progress)
         ? poll(q.state.fetchFailureCount)
         : false,
   });
@@ -113,8 +130,11 @@ export default function ExperimentDetail() {
         }),
       ),
   });
-  const r = report.data,
+  const r =
+      report.data?.manifest.experiment_id === id ? report.data : undefined,
     e = data.data;
+  const linkedCase = selectedCase || search.get("bad_case") || "";
+  const repeated = (e?.plan?.repeat_count ?? 1) > 1;
   const selectedPending = Object.values(r?.summaries || {}).some(
     (summary) => (summary.buckets?.pending || 0) > 0,
   );
@@ -125,16 +145,20 @@ export default function ExperimentDetail() {
           sample_id: s.sample_id,
           case_id: s.case_id,
           profile_id: s.profile_id,
+          repeat_index: s.repeat_index,
           attempts: s.attempt_id
             ? [{ id: s.attempt_id, ordinal: s.ordinal, state: s.state }]
             : [],
         }))
-    : (samples.data?.items || []).map((s) => ({ ...s, attempts: s.attempts || [] }));
+    : (samples.data?.items || []).map((s) => ({
+        ...s,
+        attempts: s.attempts || [],
+      }));
   return (
     <div className="stack">
       <Link to="/experiments">← 评测列表</Link>
       <Failure
-        error={data.error || samples.error || save.error}
+        error={data.error || samples.error || save.error || downloadError}
         retry={() => {
           data.refetch();
           samples.refetch();
@@ -145,6 +169,11 @@ export default function ExperimentDetail() {
           <div className="page-head">
             <div>
               <h1>{e.name}</h1>
+              <p>
+                {datasetRole(e.plan.dataset?.dataset_role)}
+                {e.plan.dataset &&
+                  ` · ${e.plan.dataset.name} · ${e.plan.dataset.revision}`}
+              </p>
               <p className="muted">
                 {e.source_kind} · {new Date(e.created_at).toLocaleString()} ·{" "}
                 <Status value={e.state} />
@@ -160,6 +189,21 @@ export default function ExperimentDetail() {
               刷新评测
             </Button>
           </div>
+          {e.plan.dataset?.members?.map((m) => (
+            <Card key={m.case_id} size="small" title={m.case_id}>
+              <p>预期行为 · {m.expected_behavior}</p>
+              <Space>
+                <Link
+                  to={`/experiments/${m.original_experiment_id}?bad_case=${m.bad_case_id}&revision=${m.bad_case_revision_id}`}
+                >
+                  原案例与证据
+                </Link>
+                <Link to={`/attempts/${m.original_attempt_id}`}>
+                  修复前运行
+                </Link>
+              </Space>
+            </Card>
+          ))}
           <div className="metrics">
             <Card>
               <Statistic
@@ -236,6 +280,14 @@ export default function ExperimentDetail() {
                       dataSource={visibleSamples}
                       columns={[
                         { title: "题目", dataIndex: "case_id" },
+                        ...(repeated
+                          ? [
+                              {
+                                title: "独立运行序号",
+                                dataIndex: "repeat_index",
+                              },
+                            ]
+                          : []),
                         {
                           title: "配置",
                           render: (_, s) => profile(s.profile_id),
@@ -286,10 +338,38 @@ export default function ExperimentDetail() {
                 children: (
                   <div className="stack">
                     <Failure
-                      error={report.error}
-                      retry={() => report.refetch()}
+                      error={report.error || history.error}
+                      retry={() => {
+                        void report.refetch();
+                        void history.refetch();
+                      }}
                     />
                     <Space wrap>
+                      {fixedReports.length > 0 && (
+                        <Select
+                          aria-label="选择固定报告"
+                          placeholder="查看已保存报告"
+                          style={{ minWidth: 250 }}
+                          value={
+                            fixedReports.some((v) => v.id === assessment)
+                              ? assessment
+                              : undefined
+                          }
+                          options={fixedReports.map((v) => ({
+                            value: v.id,
+                            label: `${v.partial ? "部分" : "完整"} · ${new Date(v.cutoff).toLocaleString()} · ${v.manifest_sha256.slice(0, 8)}`,
+                          }))}
+                          onChange={(id) => setSearch({ assessment: id })}
+                        />
+                      )}
+                      {history.hasNextPage && (
+                        <Button
+                          loading={history.isFetchingNextPage}
+                          onClick={() => void history.fetchNextPage()}
+                        >
+                          更早报告
+                        </Button>
+                      )}
                       <Checkbox
                         disabled={!!assessment}
                         checked={partial}
@@ -299,12 +379,17 @@ export default function ExperimentDetail() {
                       </Checkbox>
                       <Button
                         type="primary"
-                        disabled={!!assessment || !r || (!partial && selectedPending)}
+                        disabled={
+                          !!assessment || !r || (!partial && selectedPending)
+                        }
                         loading={save.isPending}
                         onClick={() =>
                           save
                             .mutateAsync(partial)
-                            .then((v) => setSearch({ assessment: v.id }))
+                            .then((v) => {
+                              setSearch({ assessment: v.id });
+                              void history.refetch();
+                            })
                             .catch(() => {})
                         }
                       >
@@ -315,6 +400,23 @@ export default function ExperimentDetail() {
                           查看动态预览
                         </Button>
                       )}
+                      {assessment &&
+                        r?.id === assessment &&
+                        !r.provisional &&
+                        (["markdown", "json"] as const).map((format) => (
+                          <Button
+                            key={format}
+                            onClick={() => {
+                              setDownloadError(undefined);
+                              void download(
+                                `/api/v2/assessments/${assessment}/report?format=${format}`,
+                                `assessment-${assessment}.${format === "markdown" ? "md" : "json"}`,
+                              ).catch(setDownloadError);
+                            }}
+                          >
+                            下载 {format === "markdown" ? "Markdown" : "JSON"}
+                          </Button>
+                        ))}
                     </Space>
                     <p className="muted">
                       完整报告需等待所选执行与评分终结并确认资源停止；运行期间可明确选择保存部分结果。
@@ -326,7 +428,7 @@ export default function ExperimentDetail() {
                           message={
                             r.provisional
                               ? "动态预览 · 按首次尝试和初始评分选择，尚未封存"
-                              : `固定报告 · 截止 ${new Date(r.manifest.cutoff).toLocaleString()}`
+                              : `固定报告${r.manifest.partial ? "（部分结果）" : ""} · 截止 ${new Date(r.manifest.cutoff).toLocaleString()}`
                           }
                         />
                         {e.profile_ids?.length === 2 &&
@@ -342,11 +444,21 @@ export default function ExperimentDetail() {
                             />
                           )}
                         <Table
-                          rowKey="case_id"
+                          rowKey={(pair) =>
+                            pair.baseline_sample_id || pair.candidate_sample_id
+                          }
                           pagination={{ pageSize: 20 }}
                           dataSource={r.comparison?.pairs || []}
                           columns={[
                             { title: "题目", dataIndex: "case_id" },
+                            ...(repeated
+                              ? [
+                                  {
+                                    title: "独立运行序号",
+                                    dataIndex: "repeat_index",
+                                  },
+                                ]
+                              : []),
                             {
                               title: "基线配置",
                               render: (_, pair) => (
@@ -431,8 +543,10 @@ export default function ExperimentDetail() {
                         )}
                         {Object.entries(r.summaries || {}).map(([p, s]) => (
                           <Card title={profile(p)} key={p}>
+                            {s.repeats && <RepeatResults summary={s.repeats} />}
                             <p>
-                              判分覆盖率：{s.grading_coverage.numerator} /{" "}
+                              {s.repeats ? "所选尝试判分覆盖率" : "判分覆盖率"}
+                              ：{s.grading_coverage.numerator} /{" "}
                               {s.grading_coverage.denominator}；有效评分通过：
                               {s.n_passed} / {s.n_valid}
                             </p>
@@ -451,7 +565,10 @@ export default function ExperimentDetail() {
                                 s.experiment_operation_known_cost_usd
                                   .known_cost_usd
                               }{" "}
-                              USD（覆盖：{s.experiment_operation_known_cost_usd.coverage_state || "未知"}）
+                              USD（覆盖：
+                              {s.experiment_operation_known_cost_usd
+                                .coverage_state || "未知"}
+                              ）
                               {r.operation_in_progress
                                 ? " · 截止时小计，仍有操作进行中"
                                 : ""}
@@ -547,12 +664,25 @@ export default function ExperimentDetail() {
               },
             ]}
           />
-          {selectedCase && (
+          {linkedCase && (
             <BadCaseDrawer
-              key={selectedCase}
-              caseId={selectedCase}
+              key={
+                linkedCase + (selectedCase ? "" : search.get("revision") || "")
+              }
+              caseId={linkedCase}
+              initialRevision={
+                selectedCase ? undefined : search.get("revision") || undefined
+              }
               open
-              close={() => setSelectedCase("")}
+              close={() => {
+                setSelectedCase("");
+                if (search.has("bad_case")) {
+                  const next = new URLSearchParams(search);
+                  next.delete("bad_case");
+                  next.delete("revision");
+                  setSearch(next);
+                }
+              }}
               onSaved={() => cases.refetch()}
             />
           )}

@@ -73,7 +73,7 @@ def validate(plan):
         "expected four serial attempts",
     )
     require(
-        type(plan["hard_ms"]) is int and 0 < plan["hard_ms"] <= 1800000,
+        type(plan["hard_ms"]) is int and 0 < plan["hard_ms"] <= 10800000,
         "invalid hard deadline",
     )
     require(
@@ -129,15 +129,10 @@ def validate(plan):
         )
         for uid in (m["dataset_version_id"], profile["id"]):
             require(str(UUID(uid)) == uid, "invalid UUID")
-        if case == SUBSET:
+        if cell["replay_evaluator_id"] is not None:
             require(
                 str(UUID(cell["replay_evaluator_id"])) == cell["replay_evaluator_id"],
-                "subset requires a fixed replay evaluator",
-            )
-        else:
-            require(
-                cell["replay_evaluator_id"] is None,
-                "unexpected replay evaluator for small cell",
+                "invalid fixed replay evaluator",
             )
         matrix.add((case, cell["agent"]))
         require(
@@ -181,15 +176,9 @@ def request_body(client, plan, cell, remaining, record=None):
         catalog["deployment_purpose"] == "acceptance", "API is not in acceptance mode"
     )
     case = m["case_ids"][0]
-    require(
-        any(
-            d["id"] == m["dataset_version_id"]
-            and d["manifest_sha256"] == m["manifest_sha256"]
-            and case in d["case_ids"]
-            for d in catalog["datasets"]
-        ),
-        "frozen dataset unavailable",
-    )
+    dataset = next((d for d in catalog["datasets"] if d["id"] == m["dataset_version_id"]
+                    and d["manifest_sha256"] == m["manifest_sha256"] and case in d["case_ids"]), None)
+    require(dataset is not None, "frozen dataset unavailable")
     p = next((p for p in catalog["profiles"] if p["id"] == profile["id"]), None)
     require(
         p
@@ -200,6 +189,9 @@ def request_body(client, plan, cell, remaining, record=None):
         "profile identity or deadline mismatch",
     )
     if cell["replay_evaluator_id"]:
+        if dataset.get("harbor"):
+            require(any(member["id"] == case and member["replay"] for member in dataset["harbor"]["members"]),
+                    "this native Harbor task has no independent replay")
         require(
             any(
                 e["id"] == cell["replay_evaluator_id"] and e["uses_model"] is False

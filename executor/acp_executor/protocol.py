@@ -176,7 +176,7 @@ class Budget(StrictModel):
     @model_validator(mode="after")
     def validate_budget(self):
         _require(0 < self.agent_ms < self.hard_ms <= 2**63-1 and 0 < self.verifier_ms < self.hard_ms-self.agent_ms, "invalid budget")
-        _require(self.agent_ms <= 1_200_000 and self.verifier_ms <= 300_000 and self.hard_ms <= 1_800_000, "budget exceeds administrator ceiling")
+        _require(self.agent_ms <= 1_200_000 and self.verifier_ms <= 3_600_000 and self.hard_ms <= 10_800_000, "budget exceeds administrator ceiling")
         _require(bool(re.fullmatch(r"[0-9]+(\.[0-9]+)?", self.max_cost_usd)), "decimal budget required")
         return self
 
@@ -194,7 +194,7 @@ class Profile(StrictModel):
     model_parameters: ModelParameters
     provider: str
     credential_ref: str
-    permission_mode: Literal["autonomous"]
+    permission_mode: Literal["autonomous", "codex_exec", "sandboxed_benchmark_v1"]
     network: bool
     capabilities: Capabilities
     budget: Budget
@@ -278,8 +278,13 @@ class Run(StrictModel):
         else:
             g = self.grading
             _require(self.owner.kind == "grade" and g.get("mode") in {"trace_rule", "verifier_replay"}, "invalid grade entry")
-            _require(g["evaluator"]["id"] == self.evaluator_revision_id and not g["evaluator"]["network"] and not g["evaluator"]["uses_model"], "unsupported evaluator")
-            _require(type(g["evaluator"]["timeout_ms"]) is int and 0<g["evaluator"]["timeout_ms"]<=300000, "invalid grade deadline")
+            ev = g["evaluator"]
+            from acp_executor.native import HARBOR_REWARDS
+            native_replay = (g["mode"] == "verifier_replay" and ev["name"] == "harbor-native-verifier"
+                             and ev["config"].get("reward_mapping") == HARBOR_REWARDS)
+            _require(ev["id"] == self.evaluator_revision_id and not ev["uses_model"]
+                     and ev["network"] == native_replay and (not native_replay or self.snapshot.config.network), "unsupported evaluator")
+            _require(type(ev["timeout_ms"]) is int and 0 < ev["timeout_ms"] <= (10_800_000 if native_replay else 300_000), "invalid grade deadline")
             _require(_id(g["parent_grade_run_id"]) and g["reason"], "grade provenance required")
             _require([(a["artifact_id"],a["sha256"]) for a in g["artifacts"]] == [(e.id,e.sha256) for e in self.evidence], "grade artifact set mismatch")
         _require(run_hash(canonical_json(wire)) == self.input_sha256, "run input hash mismatch")

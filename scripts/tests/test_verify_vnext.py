@@ -28,21 +28,31 @@ class VNextEntryTests(unittest.TestCase):
             root = Path(directory).resolve()
             prepare_source_tree(root)
             lock = {"benchmarks": {"harbor_worker.py": hashlib.sha256(b"worker").hexdigest()},
-                    "wheel": "fixture.whl", "wheel_sha256": hashlib.sha256(b"wheel").hexdigest()}
+                    "wheel": "fixture.whl", "wheel_sha256": hashlib.sha256(b"wheel").hexdigest(),
+                    "runtime": "patchloop-runtime.tar", "runtime_sha256": hashlib.sha256(b"runtime").hexdigest()}
             (root / "executor/patchloop-eval.lock.json").write_text(json.dumps(lock))
             bundle = root / "build/agent-tools/patchloop-eval"
             bundle.mkdir(parents=True)
             (bundle / "harbor_worker.py").write_bytes(b"worker")
             (bundle / "fixture.whl").write_bytes(b"wheel")
+            (bundle / "patchloop-runtime.tar").write_bytes(b"runtime")
             (bundle / "unreviewed.py").write_bytes(b"extra")
             manifest = package.package(root, root / "build/release.tar.gz", evaluation_driver=True)
             (root / "source-manifest.json").write_text(json.dumps(manifest))
             self.assertEqual(verify.verify_sources(root), manifest)
             indexed = {r["path"] for r in manifest["files"] if r["path"].startswith("build/")}
-            self.assertEqual(indexed, {"build/agent-tools/patchloop-eval/" + name for name in ("harbor_worker.py", "fixture.whl")})
+            self.assertEqual(indexed, {"build/agent-tools/patchloop-eval/" + name for name in
+                                      ("harbor_worker.py", "fixture.whl", "patchloop-runtime.tar")})
             (bundle / "fixture.whl").write_bytes(b"different")
             with self.assertRaisesRegex(ValueError, "changed PatchLoop evaluation dependency"):
                 verify.verify_sources(root)
+
+            (bundle / "fixture.whl").write_bytes(b"wheel")
+            legacy = {k: v for k, v in lock.items() if k not in {"runtime", "runtime_sha256"}}
+            legacy["adapter"] = "acp-patchloop-eval-1"
+            (root / "executor/patchloop-eval.lock.json").write_text(json.dumps(legacy))
+            self.assertEqual(set(package.verified_bundle_files(root)),
+                             indexed - {"build/agent-tools/patchloop-eval/patchloop-runtime.tar"})
 
     def test_cases_are_bounded_and_root_is_dedicated(self):
         self.assertEqual(verify.selection("db", ["deployment_contract"]), ["deployment_contract"])

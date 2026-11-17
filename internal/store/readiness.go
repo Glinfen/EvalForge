@@ -29,19 +29,15 @@ func (s *Store) ProfilesV2(ctx context.Context) ([]domain.ProfileV2, error) {
 	return out, rows.Err()
 }
 func (s *Store) DatasetsV2(ctx context.Context) ([]domain.DatasetV2, error) {
-	rows, err := s.db.Query(ctx, `SELECT id,manifest_sha256,source_sha256,manifest_json FROM dataset_versions WHERE protocol_major=2 ORDER BY name,version,id`)
+	rows, err := s.db.Query(ctx, `SELECT `+datasetV2Columns+` FROM catalog_datasets_v2 ORDER BY name,version,id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []domain.DatasetV2{}
 	for rows.Next() {
-		var d domain.DatasetV2
-		var raw []byte
-		if err = rows.Scan(&d.ID, &d.ManifestSHA256, &d.SourceSHA256, &raw); err != nil {
-			return nil, err
-		}
-		if err = domain.DecodeStrict(raw, &d.Manifest); err != nil {
+		d, err := scanDatasetV2(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -64,6 +60,7 @@ func (s *Store) Evaluators(ctx context.Context) ([]domain.EvaluatorRevision, err
 	}
 	return out, rows.Err()
 }
+
 // RegisteredRules returns the newest supported implementation for a frozen image.
 func (s *Store) RegisteredRules(ctx context.Context, current domain.EvaluatorRevision, supportedHashes []string) (domain.EvaluatorRevision, error) {
 	var id string

@@ -1,0 +1,83 @@
+# 评测报告{{if .Manifest.Partial}}（部分结果）{{end}}
+
+Assessment {{.ID}} · 截止 {{utc .Manifest.Cutoff}}
+
+选择清单 SHA-256 为 {{.ManifestSHA256}}。聚合版本为 {{.Manifest.RulesVersion}}，运行来源为 {{.Manifest.SourceKind}}，题集用途为 {{.DatasetRole}}。
+{{with .Manifest.Dataset}}
+题集 {{.Name}} · {{.Revision}}，输入清单 SHA-256 为 {{.ManifestSHA256}}。
+{{end}}
+## 判分与覆盖
+
+| 配置 | 计划通过率 | 有效评分通过率 | 判分覆盖率 |
+| --- | --- | --- | --- |
+{{range $id, $s := .Summaries -}}
+| {{$id}} | {{rate $s.Planned}} | {{rate $s.Valid}} | {{rate $s.Coverage}} |
+{{end}}
+{{range $id, $s := .Summaries}}
+### 配置 {{$id}}
+
+所选尝试的已知费用为 {{$s.SelectedCost.KnownUSD}} USD，完整覆盖 {{$s.SelectedCost.NComplete}}/{{$s.SelectedCost.NTotal}}。全部操作的已知费用为 {{$s.OperationCost.KnownUSD}} USD，完整覆盖 {{$s.OperationCost.NComplete}}/{{$s.OperationCost.NTotal}}。
+
+| 结果 | 样本数 |
+| --- | --- |
+{{range $name,$n := $s.Buckets -}}
+| {{$name}} | {{$n}} |
+{{end}}
+{{if $s.ErrorSources}}错误来源
+
+{{jsonBlock $s.ErrorSources}}
+{{end}}
+指标覆盖、分布和用量
+
+{{jsonBlock $s.Metrics}}
+{{with $s.Repeats}}
+独立重复的按运行通过率为 {{rate .RunPassRate}}，有有效重复的题目数为 {{.ValidCases}}。逐题一致性、耗时与费用范围如下。
+
+{{jsonBlock .}}
+{{end}}{{end}}
+## 逐题结果与费用范围
+
+| 题目 | 重复序号 | 配置 | 结果 | 原因 |
+| --- | --- | --- | --- | --- |
+{{range .Manifest.Items -}}
+{{$outcome := index $.Outcomes .SampleID -}}
+| {{.CaseID}} | {{.RepeatIndex}} | {{.ProfileID}} | {{$outcome.Bucket}} | {{$outcome.Reason}} |
+{{end}}
+| 操作范围 | 已知 USD | 覆盖状态 | 完整观测 / 总数 |
+| --- | --- | --- | --- |
+{{range $scope,$cost := .OperationCosts -}}
+| {{$scope}} | {{$cost.KnownUSD}} | {{$cost.Coverage}} | {{$cost.NComplete}}/{{$cost.NTotal}} |
+{{end}}
+## 配置与比较
+
+配置及声明的能力
+
+{{jsonBlock .Configurations}}
+{{with .Comparison}}
+基线为 {{.BaselineProfileID}}，候选为 {{.CandidateProfileID}}，有效配对数为 {{.PairedValid}}。{{if .Compatible}}满足已声明的比较条件。{{else}}存在不兼容条件。{{end}}
+
+配置字段差异
+
+{{jsonBlock $.Differences}}
+
+配对样本、缺失原因与差值
+
+{{jsonBlock .}}
+{{else}}
+本次只选择了一个配置。
+{{end}}
+## 证据
+{{range .Evidence}}
+- [{{.Kind}} {{.ID}}]({{.URL}})
+{{end}}
+## 范围与局限
+
+本报告覆盖清单中的 {{len .Manifest.Items}} 个计划样本，采用 {{.Manifest.SelectionPolicy}} 选择规则。
+{{range .Limitations}}
+- {{.}}
+{{end}}
+## 固定选择清单
+
+清单记录评测协议、逐题输入指纹、选定尝试与各指标的评分版本，以及截止时的操作。
+
+{{jsonBlock .Manifest}}

@@ -10,6 +10,7 @@ import zipfile
 from datetime import datetime, timezone
 
 from acp_executor.evidence import atomic_json, read_json
+from acp_executor.native import HARBOR_REWARDS, dataset_verifier, scoring_config
 from acp_executor.protocol import canonical_json, canonicalize, result_hash, MAX_PROTOCOL_BYTES
 from acp_executor.regrade import replay_identity
 
@@ -186,12 +187,21 @@ def validate_bundle(path, identity, destination=None):
     return meta
 
 
-def verifier_record(result, revision, measurements, contract="binary_reward_v1", report_path=None):
+def verifier_record(result, revision, measurements, contract="binary_reward_v1", report_path=None, verifier_failure=None):
     from harbor.models.trial.error_policy import FailureCause
     failure=result.exception_info
     failed=failure is not None and failure.policy.cause==FailureCause.VERIFIER_FAILED
     rewards=result.verifier_result.rewards if result.verifier_result is not None else None
-    valid=not failed and isinstance(rewards,dict) and set(rewards)=={"reward"} and type(rewards["reward"]) in {int,float} and rewards["reward"] in {0,1}
+    if contract == HARBOR_REWARDS:
+        # Verifier.verify() has already selected and parsed the dataset's reward.
+        # There is deliberately no independent platform verdict in this record.
+        complete = not failed and rewards is not None
+        return {"schema": "acp.verifier/2", "verifier_revision": revision, "contract": contract,
+                "state": "succeeded" if complete else "failed", "rewards": rewards,
+                "measurements": measurements, "error_category": None if complete else "verifier_error",
+                **(verifier_failure if verifier_failure and not complete else {})}
+    valid = (not failed and isinstance(rewards, dict) and set(rewards) == {"reward"}
+             and type(rewards["reward"]) in (int, float) and rewards["reward"] in (0, 1))
     if report_path is not None:
         try:
             report=read_json(report_path)
@@ -204,7 +214,7 @@ def verifier_record(result, revision, measurements, contract="binary_reward_v1",
             "error_category":None if valid else "verifier_error"}
 
 
-def attach_measurements(trial, preparing_at):
+def attach_measurements(trial, preparing_at, verifier_failure=None):
     """Pinned Harbor boundaries measured by one monotonic executor clock."""
     measured={}
     run=trial.agent.run
@@ -218,14 +228,27 @@ def attach_measurements(trial, preparing_at):
     trial.agent.run=agent
     # SingleStepTrial and RegradeTrial share this boundary; RegradeTrial has no
     # _run_verifier method and never runs the agent wrapper above.
-    verify=trial._run_separate_verifier
-    async def verifier(*args,**kwargs):
-        start=time.monotonic_ns()
-        try:
-            return await verify(*args,**kwargs)
-        finally:
-            measured["latency.verifier_ms"]=(time.monotonic_ns()-start)//1_000_000
-    trial._run_separate_verifier=verifier
+    def timed_verify(verify, shared):
+        async def verifier(*args, **kwargs):
+            start = time.monotonic_ns()
+            env = trial.agent_environment if shared else None
+            native = (getattr(env, "acp_policy", None) or {}).get("native")
+            try:
+                if native and not dataset_verifier(native):
+                    await env.isolate_shared_verifier()
+                return await verify(*args, **kwargs)
+            except Exception as exc:
+                # Harbor keeps the first trial exception, including an earlier
+                # agent timeout. Preserve the actual verifier exception separately.
+                if verifier_failure is not None:
+                    verifier_failure["native_type"] = type(exc).__name__
+                raise
+            finally:
+                measured["latency.verifier_ms"] = (time.monotonic_ns() - start) // 1_000_000
+        return verifier
+    trial._run_separate_verifier = timed_verify(trial._run_separate_verifier, False)
+    if hasattr(trial, "_run_shared_verifier"):
+        trial._run_shared_verifier = timed_verify(trial._run_shared_verifier, True)
     return measured
 
 
@@ -277,7 +300,8 @@ async def grade_once(root, run):
             from harbor.agents.nop import NopAgent
             from acp_executor.supervisor import config_for
             cfg=g["evaluator"]["config"]
-            if cfg.get("reward_mapping")!="binary_reward_v1" or replay_identity(root/"input/task")!=cfg["replay_identity_sha256"]:
+            if (any(cfg.get(k) != v for k, v in scoring_config(root / "input/task").items())
+                    or replay_identity(root/"input/task") != cfg["replay_identity_sha256"]):
                 raise ValueError("unregistered replay verifier")
             bundle=next(a for a in sources if a["role"]=="replay_bundle")
             # Extract into supervisor-owned storage; the frozen input stays read-only.
@@ -292,13 +316,17 @@ async def grade_once(root, run):
                 config=configure_replay(config,run,root/"input/task")
             config.source_trial.path=source
             config.verifier.override_timeout_sec=g["evaluator"]["timeout_ms"]/1000
+            from acp_executor.native import limit_phase_timeouts
+            limit_phase_timeouts(config, root / "input/task")
             trial=await Trial.create(config)
             if not isinstance(trial,RegradeTrial) or type(trial.agent) is not NopAgent:
                 raise ValueError("replay cannot execute agent")
-            measured=attach_measurements(trial,time.monotonic_ns())
+            verifier_failure={}
+            measured=attach_measurements(trial,time.monotonic_ns(),verifier_failure)
             result=await trial.run()
-            record=verifier_record(result,g["evaluator"]["name"]+"@"+g["evaluator"]["revision"],measured,
-                                   report_path=trial.paths.verifier_dir/"result.json" if (root/"input/task/acp-task.json").exists() else None)
+            record=verifier_record(result,g["evaluator"]["name"]+"@"+g["evaluator"]["revision"],measured, cfg["reward_mapping"],
+                                   report_path=trial.paths.verifier_dir/"result.json" if (root/"input/task/acp-task.json").exists() else None,
+                                   verifier_failure=verifier_failure)
             data=canonical_json(record);identity=str(uuid.uuid5(uuid.UUID(run.owner.id),hashlib.sha256(data).hexdigest()))
             atomic_json(shared/(identity+".json"),record)
             output={"artifact_id":identity,"owner":run.owner.model_dump(),"role":"verifier_record","path":"published/"+identity,"size":len(data),"sha256":hashlib.sha256(data).hexdigest(),"state":"staged","redaction_version":"acp-redaction-1"}

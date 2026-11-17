@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -31,12 +32,20 @@ func gradeFixture(t *testing.T, verifierState string, passed bool, reuse ...*exe
 
 func gradeFixtureWithSchema(t *testing.T, verifierState string, passed bool, manifestSchema, artifactSchema string, reuse ...*executionEnvV2) (*executionEnvV2, runner.ResultV2) {
 	t.Helper()
+	return gradeFixtureRecord(t, verifierState, passed, manifestSchema, artifactSchema, nil, reuse...)
+}
+
+func gradeFixtureRecord(t *testing.T, verifierState string, passed bool, manifestSchema, artifactSchema string, nativeRewards json.RawMessage, reuse ...*executionEnvV2) (*executionEnvV2, runner.ResultV2) {
+	t.Helper()
 	var e *executionEnvV2
 	if len(reuse) > 0 {
 		e = reuse[0]
 	} else {
 		e = newExecutionEnvV2(t, func(c *domain.CatalogRegistration) {
 			c.Evaluators[0].Config = json.RawMessage(`{"reward_mapping":"binary_reward_v1"}`)
+			if nativeRewards != nil {
+				c.Evaluators[0].Config = json.RawMessage(`{"reward_mapping":"harbor_rewards_v1"}`)
+			}
 		})
 	}
 	e.claim(t)
@@ -79,6 +88,9 @@ func gradeFixtureWithSchema(t *testing.T, verifierState string, passed bool, man
 		category = "verifier_error"
 	}
 	report, _ := domain.CanonicalJSON(map[string]any{"schema": "acp.verifier/1", "verifier_revision": e.e.Run.Snapshot.Case.VerifierRevision, "contract": "binary_reward_v1", "state": verifierState, "passed": value, "rewards": map[string]int{"reward": reward}, "measurements": map[string]int{"latency.agent_ms": 10}, "error_category": category})
+	if nativeRewards != nil {
+		report, _ = domain.CanonicalJSON(map[string]any{"schema": "acp.verifier/2", "verifier_revision": e.e.Run.Snapshot.Case.VerifierRevision, "contract": domain.HarborRewards, "state": verifierState, "rewards": nativeRewards, "measurements": map[string]int{}, "error_category": category})
+	}
 	verifier := candidate("verifier_record", "verifier.json", report)
 	m := traceingest.Manifest{Schema: "acp.collection/1", AttemptID: e.e.Attempt.ID, Converter: "fixture-1", ATIFSchema: manifestSchema, NativeDelivery: "terminal", Coverage: "complete", Reasons: []string{}, GuardrailEvents: []json.RawMessage{}, Sources: []domain.TraceSource{}, Artifacts: []traceingest.Candidate{trace, verifier}, TraceArtifactID: trace.Artifact.ID}
 	data, _ := domain.CanonicalJSON(m)
@@ -92,6 +104,29 @@ func gradeFixtureWithSchema(t *testing.T, verifierState string, passed bool, man
 	return e, r
 }
 func completeGradeNoop(context.Context, pgx.Tx) error { return nil }
+
+func TestNativeRewardPublication(t *testing.T) {
+	rewards := json.RawMessage(`{"coverage":0.75,"tests":4}`)
+	e, result := gradeFixtureRecord(t, "succeeded", false, "ATIF-v1.8", "ATIF-v1.8", rewards)
+	if err := e.s.FinalizeV2(e.ctx, e.e, result, completeGradeNoop); err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.s.Grade(e.ctx, e.e.Run.InitialGradeID, "", 100)
+	if err != nil || g.State != domain.Succeeded || len(g.Scores) != 1 || g.Scores[0].Status != "not_supported" || string(g.Scores[0].Value) != "null" {
+		t.Fatal(g, err)
+	}
+	ref := g.Scores[0].Evidence[0]
+	file, err := e.s.ArtifactV2(e.ctx, ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var record map[string]json.RawMessage
+	raw, err := io.ReadAll(file)
+	if err != nil || json.Unmarshal(raw, &record) != nil || string(record["rewards"]) != string(rewards) || record["passed"] != nil || ref.Pointer != "/rewards" {
+		t.Fatal(string(raw), err)
+	}
+}
 
 func TestWorkerEvidenceFromConfiguredRoot(t *testing.T) {
 	e, result := gradeFixture(t, "succeeded", true)

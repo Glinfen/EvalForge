@@ -59,7 +59,11 @@ export default function GradeHistory({
     queryKey: ["evaluators"],
     queryFn: () => result(api.GET("/api/v2/evaluators")),
   });
-  const { query: traces, selected } = useTraceRevisions(attempt.id, terminal(attempt.state), trace);
+  const { query: traces, selected } = useTraceRevisions(
+    attempt.id,
+    terminal(attempt.state),
+    trace,
+  );
   const selectedTrace = selected?.id;
   const create = useAction(async (body: Model<"GradeInput">, key) =>
     result(
@@ -243,6 +247,9 @@ export default function GradeHistory({
         >
           <Form.Item label="评分方式" name="mode">
             <Select
+              onChange={() =>
+                form.setFieldValue("evaluator_revision_id", undefined)
+              }
               options={[
                 { value: "trace_rule", label: "轨迹规则复评" },
                 { value: "verifier_replay", label: "恢复产物并重新验证" },
@@ -256,7 +263,10 @@ export default function GradeHistory({
           >
             <Select
               options={evaluators.data
-                ?.filter((e) => !e.uses_model)
+                ?.filter((e) => {
+                  const declared = (e.config as { mode?: string } | null)?.mode;
+                  return !e.uses_model && (!declared || declared === mode);
+                })
                 .map((e) => ({
                   value: e.id,
                   label: `${e.name} · ${e.revision}`,

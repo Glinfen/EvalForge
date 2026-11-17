@@ -199,6 +199,29 @@ func TestV2RegisteredAgentAndScoreTypes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	c.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.1.0"}
+	c.Capabilities = domain.Capabilities{NativeTrace: true, StructuredOutput: true}
+	for _, adapter := range []string{"acp-patchloop-eval-1", "acp-patchloop-eval-a8ccc0667471-1"} {
+		c.Versions.Adapter = adapter
+		if !domain.RegisteredAgent(c) {
+			t.Fatalf("missing PatchLoop evaluation adapter %s", adapter)
+		}
+	}
+	c.AgentKind = "patchloop"
+	c.Versions.Adapter = "acp-patchloop-eval-a8ccc0667471-2"
+	c.PermissionMode = "sandboxed_benchmark_v1"
+	if c.Validate("real") != nil || domain.EvaluationModeConfigured(c) {
+		t.Fatal("a superseded benchmark mode must remain valid only for reading historical records")
+	}
+	c.AgentKind = "codex"
+	c.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.169.0", Adapter: "acp-codex-swe-rebench-0.169.0-1"}
+	if !domain.RegisteredAgent(c) {
+		t.Fatal("missing Codex SWE-rebench adapter")
+	}
+	c.Versions.Adapter = "acp-codex-1"
+	if domain.RegisteredAgent(c) {
+		t.Fatal("new binary accepted with legacy Codex adapter")
+	}
 	run, err := ParseRunV2(fixture(t, "run.json"))
 	if err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ from harbor.agents.capabilities import AgentCapabilities
 from harbor.trial.errors import AgentTimeoutError
 
 from acp_executor.evidence import read_json
+from acp_executor.task_runtime import EVALUATION_ADAPTERS, MAIN_EVAL_ADAPTER
 
 
 class ApprovalRequired(NonZeroAgentExitCodeError):
@@ -25,7 +26,9 @@ class PatchLoopFailure(NonZeroAgentExitCodeError):
 
 def runtime_command(action, request):
     payload = base64.b64encode(json.dumps(request, ensure_ascii=False).encode()).decode()
-    return shlex.join(["/opt/acp/venv/bin/python", "/opt/acp/task_runtime.py", action, payload])
+    adapter = request.get("config", {}).get("versions", {}).get("adapter")
+    python = "/opt/acp/venv/patchloop-main/bin/python" if adapter == MAIN_EVAL_ADAPTER else "/opt/acp/venv/bin/python"
+    return shlex.join([python, "/opt/acp/task_runtime.py", action, payload])
 
 
 class PatchLoop(BaseAgent):
@@ -36,6 +39,7 @@ class PatchLoop(BaseAgent):
     def __init__(self, *, acp_config, acp_binding, acp_recipe, **kwargs):
         super().__init__(**kwargs)
         self.config, self.binding, self.recipe = acp_config, acp_binding, acp_recipe
+        self.runtime_timeout_sec = acp_config["budget"]["agent_ms"] / 1000
         self.attestation = None
 
     @staticmethod
@@ -46,12 +50,13 @@ class PatchLoop(BaseAgent):
         return self.config["versions"]["agent"]
 
     def request(self):
-        return {"config": self.config, "binding": self.binding, "recipe": self.recipe}
+        return {"config": self.config, "binding": self.binding, "recipe": self.recipe,
+                "agent_timeout_sec": self.runtime_timeout_sec}
 
     async def setup(self, environment):
         self.attestation = None
         attestation = None
-        if self.config["versions"]["adapter"] == "acp-patchloop-eval-1":
+        if self.config["versions"]["adapter"] in EVALUATION_ADAPTERS:
             from acp_executor.resources import Docker, check_resource
             plan = environment.acp_plan
             if environment.acp_role != "agent":
@@ -66,20 +71,21 @@ class PatchLoop(BaseAgent):
         command = runtime_command("probe", {**self.request(), "attestation": attestation})
         if attestation:
             command = "test -r /opt/acp/patchloop_eval.py && " + command
-        result = await environment.exec(command, timeout_sec=20)
+        # Trial._setup_agent owns the setup deadline, including this attestation.
+        result = await environment.exec(command)
         if result.return_code:
             raise PatchLoopFailure("pinned PatchLoop/configuration check failed")
         self.attestation = attestation
 
     async def run(self, instruction, environment, context):
-        if self.config["versions"]["adapter"] == "acp-patchloop-eval-1" and not self.attestation:
+        if self.config["versions"]["adapter"] in EVALUATION_ADAPTERS and not self.attestation:
             raise PatchLoopFailure("evaluation requires a verified Harbor environment")
         request = {**self.request(), "instruction": instruction, "attestation": self.attestation}
         name = self.config["credential_ref"]
         secret = os.environ.get(name)
         if not secret:
             raise PatchLoopFailure("registered credential is unavailable")
-        seconds = self.config["budget"]["agent_ms"] / 1000
+        seconds = self.runtime_timeout_sec
         if self.attestation:
             # Both processes run on the same Linux Docker host. Charge launch
             # against the same monotonic deadline, then let only evidence I/O finish.

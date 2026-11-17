@@ -1,11 +1,32 @@
-"""Prepare only the reviewed upstream benchmark entry points and sandbox binding."""
+"""Prepare the pinned upstream runtime, benchmark entry points and sandbox wheel."""
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
+import subprocess
+import tarfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def runtime_archive(checkout, commit):
+    """Read committed package inputs, independent of checkout edits and tar metadata."""
+    raw = subprocess.check_output(["git", "-C", str(checkout), "-c", "core.autocrlf=false",
+        "archive", "--format=tar", commit, "--", "src/patchloop", "pyproject.toml", "README.md"])
+    result = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(raw)) as src, tarfile.open(fileobj=result, mode="w") as dst:
+        for member in sorted(src, key=lambda m: m.name):
+            if member.isdir():
+                continue
+            if (not member.isfile() or Path(member.name).is_absolute() or ".." in Path(member.name).parts
+                    or not (member.name.startswith("src/patchloop/") or member.name in {"pyproject.toml", "README.md"})):
+                raise ValueError("unexpected committed PatchLoop package input")
+            entry = tarfile.TarInfo(member.name)
+            entry.size = member.size
+            dst.addfile(entry, src.extractfile(member))
+    return result.getvalue()
 
 
 def verified_bundle_files(root):
@@ -13,7 +34,10 @@ def verified_bundle_files(root):
     bundle = root / "build/agent-tools/patchloop-eval"
     lock = json.loads((root / "executor/patchloop-eval.lock.json").read_bytes())
     files = []
-    for name, checksum in {**lock["benchmarks"], lock["wheel"]: lock["wheel_sha256"]}.items():
+    checksums = {**lock["benchmarks"], lock["wheel"]: lock["wheel_sha256"]}
+    if lock.get("adapter") != "acp-patchloop-eval-1" or "runtime" in lock:
+        checksums[lock["runtime"]] = lock["runtime_sha256"]
+    for name, checksum in checksums.items():
         if Path(name).name != name:
             raise ValueError("invalid PatchLoop bundle filename")
         path = bundle / name
@@ -26,15 +50,19 @@ def verified_bundle_files(root):
 def prepare(source=None, output=ROOT / "build/agent-tools/patchloop-eval"):
     lock = json.loads((ROOT / "executor/patchloop-eval.lock.json").read_bytes())
     output.mkdir(parents=True, exist_ok=True)
-    for name, expected in lock["benchmarks"].items():
+    for name, expected in {**lock["benchmarks"], lock["runtime"]: lock["runtime_sha256"]}.items():
         target = output / name
-        original = source / "benchmarks" / name if source else target
-        if not original.is_file():
-            raise ValueError("supply the reviewed PatchLoop checkout with --patchloop-eval-source")
-        raw = original.read_bytes()
+        if source is None:
+            if not target.is_file():
+                raise ValueError("supply the pinned Git checkout with --patchloop-eval-source")
+            raw = target.read_bytes()
+        elif name == lock["runtime"]:
+            raw = runtime_archive(source, lock["upstream_commit"])
+        else:
+            raw = subprocess.check_output(["git", "-C", str(source), "show", lock["upstream_commit"] + ":benchmarks/" + name])
         if hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError("PatchLoop benchmark source differs: " + name)
-        if original != target:
+        if source is not None:
             target.write_bytes(raw)
     wheel = output / lock["wheel"]
     if wheel.exists():

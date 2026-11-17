@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Button, Card, Drawer, Select, Table, Tag } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, poll, result } from "../api/client";
 import { Failure, Pager, Status, Technical } from "../components/Common";
 import CreateExperiment from "../components/CreateExperiment";
 export default function Experiments() {
+  const [search, setSearch] = useSearchParams();
+  const requestedDataset = search.get("dataset");
   const [create, setCreate] = useState(false),
     [settings, setSettings] = useState(false),
     [state, setState] = useState<
@@ -32,6 +34,7 @@ export default function Experiments() {
   });
   const profile = (id: string) =>
     catalog.data?.profiles?.find((p) => p.id === id)?.name || "已登记配置";
+  const preset = catalog.data?.datasets?.find((d) => d.id === requestedDataset);
   return (
     <div className="stack">
       <div className="page-head">
@@ -105,10 +108,16 @@ export default function Experiments() {
           onNext={() => setCursors([...cursors, data.data!.next_cursor!])}
         />
       </Card>
+      {requestedDataset && catalog.data && !preset && (
+        <p role="alert">未找到该题集版本。</p>
+      )}
       <CreateExperiment
-        open={create}
+        key={preset?.id || "default"}
+        preset={preset}
+        open={create || !!preset}
         close={() => {
           setCreate(false);
+          if (requestedDataset) setSearch({});
           data.refetch();
         }}
       />

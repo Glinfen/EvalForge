@@ -116,7 +116,9 @@ def check_resource(owner: Owner, plan: dict, kind: str, resource: dict) -> None:
             if config["NetworkMode"] in {"host", "container"}:
                 raise OwnershipError("unexpected network mode")
             networks = resource["NetworkSettings"]["Networks"]
-            if set(networks) != {plan["names"]["network"]}:
+            detach = plan.get("verifier_disconnect")
+            attached = set(networks) == {plan["names"]["network"]}
+            if not ((attached and detach != "confirmed") or (not networks and detach in {"requested", "confirmed"})):
                 raise OwnershipError("unexpected child network")
     if kind == "network" and resource.get("Internal") != plan.get("network_internal", True):
         raise OwnershipError("network policy differs from frozen role")

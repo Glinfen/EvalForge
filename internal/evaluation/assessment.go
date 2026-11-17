@@ -8,6 +8,7 @@ import (
 )
 
 const AggregateVersion = "acp-aggregate-1"
+const RepeatAggregateVersion = "acp-aggregate-2"
 
 type PublicConfiguration struct {
 	AgentKind       string                 `json:"agent_kind"`
@@ -116,17 +117,20 @@ type Operation struct {
 }
 
 type AssessmentManifest struct {
-	Schema          string           `json:"schema"`
-	ExperimentID    string           `json:"experiment_id"`
-	RulesVersion    string           `json:"rules_version"`
-	Cutoff          time.Time        `json:"cutoff"`
-	Partial         bool             `json:"partial"`
-	SourceKind      string           `json:"source_kind"`
-	Protocol        Protocol         `json:"protocol"`
-	SelectionPolicy string           `json:"selection_policy"`
-	ProfileIDs      []string         `json:"profile_ids"`
-	Items           []AssessmentItem `json:"items"`
-	Operations      []Operation      `json:"operations"`
+	Dataset         *domain.DatasetSelection `json:"dataset,omitempty"`
+	Schema          string                   `json:"schema"`
+	ExperimentID    string                   `json:"experiment_id"`
+	RulesVersion    string                   `json:"rules_version"`
+	Cutoff          time.Time                `json:"cutoff"`
+	Partial         bool                     `json:"partial"`
+	SourceKind      string                   `json:"source_kind"`
+	Protocol        Protocol                 `json:"protocol"`
+	SelectionPolicy string                   `json:"selection_policy"`
+	ProfileIDs      []string                 `json:"profile_ids"`
+	RepeatCount     int                      `json:"repeat_count,omitempty"`
+	RepeatPolicy    *domain.RepeatPolicy     `json:"repeat_policy,omitempty"`
+	Items           []AssessmentItem         `json:"items"`
+	Operations      []Operation              `json:"operations"`
 }
 
 type Rate struct {
@@ -167,6 +171,37 @@ type Summary struct {
 	OperationCost       Cost                       `json:"experiment_operation_known_cost_usd"`
 	OtherCosts          map[string]Cost            `json:"other_operation_costs"`
 	OperationInProgress bool                       `json:"operation_in_progress"`
+	Repeats             *RepeatSummary             `json:"repeats,omitempty"`
+}
+
+// Ranges only include measured durations or complete costs of independent
+// attempts. Decimal strings preserve the precision of the underlying scores.
+type RepeatRange struct {
+	NValid int     `json:"n_valid"`
+	Min    *string `json:"min"`
+	Max    *string `json:"max"`
+}
+
+type CaseRepeats struct {
+	CaseID         string      `json:"case_id"`
+	CaseRevision   string      `json:"case_revision"`
+	PlannedRepeats int         `json:"planned_repeats"`
+	ValidRepeats   int         `json:"valid_repeats"`
+	PassCount      int         `json:"pass_count"`
+	FailCount      int         `json:"fail_count"`
+	Classification string      `json:"classification" enum:"all_pass,all_fail,mixed,incomplete"`
+	ValidPassRate  Rate        `json:"valid_pass_rate"`
+	LatencyMS      RepeatRange `json:"end_to_end_ms"`
+	CostUSD        RepeatRange `json:"complete_cost_usd"`
+}
+
+type RepeatSummary struct {
+	Cases            []CaseRepeats  `json:"cases"`
+	Classifications  map[string]int `json:"classifications"`
+	RunPassRate      Rate           `json:"run_weighted_valid_pass_rate"`
+	Coverage         Rate           `json:"grading_coverage"`
+	CaseMeanPassRate *float64       `json:"case_weighted_valid_pass_rate"`
+	ValidCases       int            `json:"cases_with_valid_repeats"`
 }
 type Pair struct {
 	CaseID            string `json:"case_id"`

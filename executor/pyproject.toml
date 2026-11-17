@@ -17,6 +17,9 @@ build-constraint-dependencies = ["setuptools==80.9.0"]
 [tool.setuptools.packages.find]
 include = ["acp_executor*"]
 
+[tool.setuptools.package-data]
+acp_executor = ["codex-swe-rebench.md"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-config --strict-markers"

@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -44,6 +45,9 @@ func TestAssessmentGolden(t *testing.T) {
 			}
 			s := r.Summaries["base"]
 			e := tc.Expected
+			if s.Repeats != nil {
+				t.Fatal("single-run assessment acquired repeat statistics")
+			}
 			if s.N != e.N || s.P != e.P || s.F != e.F || s.V != e.V {
 				t.Fatalf("counts %+v", s)
 			}
@@ -77,6 +81,118 @@ func TestAssessmentGolden(t *testing.T) {
 				t.Fatal(s.Valid)
 			}
 		})
+	}
+}
+
+func TestAssessmentIndependentRepeats(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/vnext/evaluation/repeats.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Count int `json:"repeat_count"`
+		Cases []struct {
+			ID, Classification string
+			Passed, Failed     int
+			Runs               []string
+		}
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	examples := goldens(t)
+	outcomes := map[string]AssessmentItem{}
+	for _, example := range examples {
+		for _, item := range example.Manifest.Items {
+			outcomes[item.CaseID] = item
+		}
+	}
+	retry := outcomes["pass"]
+	retry.Ordinal, retry.AttemptID = 2, "replacement-attempt"
+	outcomes["retry"] = retry
+	m := examples[0].Manifest
+	m.Items = nil
+	m.RepeatCount = fixture.Count
+	m.Protocol.Cohort = "assisted"
+	for _, c := range fixture.Cases {
+		for index, outcome := range c.Runs {
+			item, ok := outcomes[outcome]
+			if !ok {
+				t.Fatalf("unknown fixture outcome %q", outcome)
+			}
+			item.CaseID, item.CaseRevision, item.RepeatIndex = c.ID, c.ID, index+1
+			item.SampleID = fmt.Sprintf("%s-%d", c.ID, item.RepeatIndex)
+			m.Items = append(m.Items, item)
+		}
+	}
+	r, err := BuildReport("fixed", false, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.Summaries["base"].Repeats
+	if s == nil || len(s.Cases) != len(fixture.Cases) {
+		t.Fatalf("missing repeat cases: %+v", s)
+	}
+	for i, want := range fixture.Cases {
+		got := s.Cases[i]
+		if got.CaseID != want.ID || got.PlannedRepeats != 3 || got.Classification != want.Classification || got.PassCount != want.Passed || got.FailCount != want.Failed || got.ValidRepeats != want.Passed+want.Failed {
+			t.Fatalf("%s: %+v", want.ID, got)
+		}
+		if want.ID == "G05" && (got.ValidPassRate.Value == nil || *got.ValidPassRate.Value != 1) {
+			t.Fatal("G05 valid pass rate", got)
+		}
+	}
+	if !reflect.DeepEqual(s.Classifications, map[string]int{"all_pass": 1, "all_fail": 1, "mixed": 1, "incomplete": 3}) ||
+		s.Coverage.Numerator != 12 || s.Coverage.Denominator != 18 || !s.Coverage.Provisional ||
+		s.RunPassRate.Value == nil || *s.RunPassRate.Value != 8.0/12 || s.ValidCases != 5 ||
+		s.CaseMeanPassRate == nil || math.Abs(*s.CaseMeanPassRate-11.0/15) > 1e-12 {
+		t.Fatalf("repeat weights and coverage: %+v", s)
+	}
+}
+
+func TestRepeatMetricRangesUseMeasuredRuns(t *testing.T) {
+	examples := goldens(t)
+	costs, latencies := examples[2].Manifest.Items, examples[3].Manifest.Items
+	for i := range costs {
+		costs[i].CaseID, costs[i].CaseRevision, costs[i].RepeatIndex = "one-case", "one-revision", i+1
+		for _, m := range latencies[i].Metrics {
+			if m.Metric == "latency.agent_ms" {
+				m.Metric = "latency.end_to_end_ms"
+				costs[i].Metrics = append(costs[i].Metrics, m)
+			}
+		}
+	}
+	s := summarizeRepeats(costs, Protocol{}, 3)
+	c := s.Cases[0]
+	if c.CostUSD.NValid != 2 || *c.CostUSD.Min != "0.1" || *c.CostUSD.Max != "0.2" || c.LatencyMS.NValid != 1 || *c.LatencyMS.Min != "10" || *c.LatencyMS.Max != "10" {
+		t.Fatal(c)
+	}
+	if s.CaseMeanPassRate != nil || s.RunPassRate.Value != nil {
+		t.Fatal("unscored cohort received a valid pass rate", s)
+	}
+}
+
+func TestComparisonPairsIndependentRepeatIndices(t *testing.T) {
+	m := goldens(t)[0].Manifest
+	pass, fail := m.Items[0], m.Items[1]
+	m.Items = nil
+	m.RepeatCount = 10
+	m.ProfileIDs = []string{"base", "candidate"}
+	for n := 1; n <= m.RepeatCount; n++ {
+		a, b := pass, fail
+		a.RepeatIndex, b.RepeatIndex = n, m.RepeatCount+1-n
+		b.ProfileID, b.CaseID, b.CaseRevision = "candidate", a.CaseID, a.CaseRevision
+		a.SampleID, b.SampleID = fmt.Sprintf("base-%d", a.RepeatIndex), fmt.Sprintf("candidate-%d", b.RepeatIndex)
+		m.Items = append(m.Items, a, b)
+	}
+	r, err := BuildReport("fixed", false, m)
+	if err != nil || r.Comparison == nil || r.Comparison.PairedValid != 10 || r.Comparison.Transitions["pass_to_fail"] != 10 {
+		t.Fatal(r.Comparison, err)
+	}
+	for i, pair := range r.Comparison.Pairs {
+		if pair.RepeatIndex != i+1 || pair.BaselineSampleID != fmt.Sprintf("base-%d", i+1) || pair.CandidateSampleID != fmt.Sprintf("candidate-%d", i+1) {
+			t.Fatal("mispaired independent run", pair)
+		}
 	}
 }
 func TestAssessmentComparisonCoverageAndCompatibility(t *testing.T) {

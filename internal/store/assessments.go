@@ -89,7 +89,7 @@ func (s *Store) AssessmentCutoff(ctx context.Context) (v time.Time, err error) {
 	return v.UTC(), err
 }
 func (s *Store) AssessmentSamples(ctx context.Context, experiment string) ([]AssessmentSample, error) {
-	rows, err := s.db.Query(ctx, `SELECT t.id,t.case_id,t.profile_id,t.input_snapshot,t.input_sha256,m.repeat_index FROM experiment_samples m JOIN tasks t ON t.id=m.task_id WHERE m.experiment_id=$1 ORDER BY t.case_id,t.profile_id,t.id LIMIT 101`, experiment)
+	rows, err := s.db.Query(ctx, `SELECT t.id,t.case_id,t.profile_id,t.input_snapshot,t.input_sha256,m.repeat_index FROM experiment_samples m JOIN tasks t ON t.id=m.task_id WHERE m.experiment_id=$1 ORDER BY t.case_id,t.profile_id,m.repeat_index LIMIT $2`, experiment, domain.MaxExperimentSamples+1)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *Store) AssessmentSamples(ctx context.Context, experiment string) ([]Ass
 		}
 		out = append(out, v)
 	}
-	if len(out) > 100 {
+	if len(out) > domain.MaxExperimentSamples {
 		return nil, ErrAssessmentLimit
 	}
 	return out, rows.Err()
@@ -254,4 +254,31 @@ func (s *Store) Assessment(ctx context.Context, id string) (evaluation.Assessmen
 	}
 	err = json.Unmarshal(raw, &r)
 	return r, err
+}
+
+type SealedReport struct {
+	ID             string    `json:"id"`
+	Cutoff         time.Time `json:"cutoff"`
+	Partial        bool      `json:"partial"`
+	ManifestSHA256 string    `json:"manifest_sha256"`
+}
+
+func (s *Store) ReportHistory(ctx context.Context, experiment string, limit int, before *time.Time, id string) ([]SealedReport, error) {
+	rows, err := s.db.Query(ctx, `SELECT id,cutoff,partial,manifest_sha256 FROM assessments
+		WHERE experiment_id=$1 AND state='sealed' AND report_bytes IS NOT NULL
+		 AND ($2::timestamptz IS NULL OR (cutoff,id)<($2,$3::uuid))
+		ORDER BY cutoff DESC,id DESC LIMIT $4`, experiment, before, id, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SealedReport{}
+	for rows.Next() {
+		var r SealedReport
+		if err := rows.Scan(&r.ID, &r.Cutoff, &r.Partial, &r.ManifestSHA256); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

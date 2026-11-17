@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, download, Model, result } from "../api/client";
 import { useAction } from "../api/actions";
 import { Failure, Status, Technical } from "./Common";
+import { RegressionSet } from "./RegressionSet";
 export const categories = [
   ["environment_integration", "环境 / 接入"],
   ["agent_behavior", "Agent 行为"],
@@ -23,16 +24,18 @@ export default function BadCaseDrawer({
   close,
   source,
   caseId,
+  initialRevision,
   onSaved,
 }: {
   open: boolean;
   close: () => void;
   source?: Omit<Model<"BadCaseInput">, "category" | "status">;
   caseId?: string;
+  initialRevision?: string;
   onSaved?: () => void;
 }) {
   const [saved, setSaved] = useState(caseId),
-    [revision, setRevision] = useState(""),
+    [revision, setRevision] = useState(initialRevision || ""),
     [error, setError] = useState<unknown>(),
     [historyCursor, setHistoryCursor] = useState("");
   const id = saved || caseId;
@@ -176,6 +179,11 @@ export default function BadCaseDrawer({
                     source: detail.data.source,
                     revision: detail.data.revision.id,
                   }}
+                />
+                <RegressionSet
+                  key={detail.data.revision.id}
+                  detail={detail.data}
+                  refresh={() => void detail.refetch()}
                 />
               </>
             )}

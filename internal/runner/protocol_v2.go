@@ -54,10 +54,15 @@ func (r RunV2) Validate() error {
 		return err
 	}
 	if g := r.Grading; g != nil {
-		if g.Evaluator.TimeoutMS <= 0 || g.Evaluator.TimeoutMS > 300000 {
+		nativeReplay := g.Mode == "verifier_replay" && g.Evaluator.NativeHarborVerifier()
+		maxTimeout := int64(300000)
+		if nativeReplay {
+			maxTimeout = domain.MaxHardMS
+		}
+		if g.Evaluator.TimeoutMS <= 0 || g.Evaluator.TimeoutMS > maxTimeout {
 			return fmt.Errorf("invalid grade timeout")
 		}
-		if r.Owner.Kind != "grade" || !domain.OneOf(g.Mode, "trace_rule", "verifier_replay") || g.Evaluator.ID != r.EvaluatorRevisionID || g.Evaluator.Network || g.Evaluator.UsesModel || !domain.ValidID(g.ParentID) || g.Reason == "" {
+		if r.Owner.Kind != "grade" || !domain.OneOf(g.Mode, "trace_rule", "verifier_replay") || g.Evaluator.ID != r.EvaluatorRevisionID || g.Evaluator.Network != nativeReplay || nativeReplay && !r.Snapshot.Config.Network || g.Evaluator.UsesModel || !domain.ValidID(g.ParentID) || g.Reason == "" {
 			return fmt.Errorf("invalid frozen grade input")
 		}
 		if len(g.Artifacts) != len(r.Evidence) || len(g.Artifacts) == 0 {

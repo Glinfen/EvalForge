@@ -15,7 +15,7 @@ type experimentBackend struct {
 
 func (b *experimentBackend) CreateExperiment(_ context.Context, _ string, in service.ExperimentInput) (service.ExperimentCreatedResponse, error) {
 	b.calls++
-	return service.ExperimentCreatedResponse{Status: 202, Body: service.ExperimentCreated{ExperimentID: testID, Purpose: in.Purpose, Total: len(in.CaseIDs) * len(in.ProfileIDs)}}, nil
+	return service.ExperimentCreatedResponse{Status: 202, Body: service.ExperimentCreated{ExperimentID: testID, Purpose: in.Purpose, Total: len(in.CaseIDs) * len(in.ProfileIDs) * in.RepeatCount}}, nil
 }
 func TestExperimentHTTPContract(t *testing.T) {
 	b := &experimentBackend{}
@@ -26,7 +26,10 @@ func TestExperimentHTTPContract(t *testing.T) {
 		status          int
 	}{
 		{"valid", body, "key", 202}, {"missing key", body, "", 422}, {"unknown", strings.TrimSuffix(body, "}") + `,"credential_ref":"SECRET"}`, "key", 422},
-		{"repeat", strings.TrimSuffix(body, "}") + `,"repeat_count":2}`, "key", 422}, {"zero repeat", strings.TrimSuffix(body, "}") + `,"repeat_count":0}`, "key", 422},
+		{"repeats", strings.TrimSuffix(body, "}") + `,"repeat_count":3}`, "key", 202},
+		{"two runs", strings.TrimSuffix(body, "}") + `,"repeat_count":2}`, "key", 422},
+		{"too many repeats", strings.TrimSuffix(body, "}") + `,"repeat_count":101}`, "key", 422},
+		{"zero repeat", strings.TrimSuffix(body, "}") + `,"repeat_count":0}`, "key", 422},
 		{"empty cases", strings.Replace(body, `["tiny-fix"]`, `[]`, 1), "key", 422}, {"oversize", strings.Repeat("x", 65537), "key", 413},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -36,7 +39,7 @@ func TestExperimentHTTPContract(t *testing.T) {
 			}
 		})
 	}
-	if b.calls != 1 {
+	if b.calls != 2 {
 		t.Fatal("invalid requests reached backend", b.calls)
 	}
 	for _, tt := range []struct{ method, path string }{{"POST", "/api/v2/experiments"}, {"GET", "/api/v2/experiments"}, {"GET", "/api/v2/experiments/" + testID}, {"GET", "/api/v2/experiments/" + testID + "/samples"}, {"GET", "/api/v2/attempts/" + testID}, {"POST", "/api/v2/attempts/" + testID + "/cancel"}, {"POST", "/api/v2/samples/" + testID + "/attempts"}} {

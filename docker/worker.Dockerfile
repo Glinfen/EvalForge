@@ -17,7 +17,7 @@ COPY --from=cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/
 COPY --from=build /out/worker /usr/local/bin/worker
 # The worker-side bridge has only stdlib dependencies. Harbor and providers
 # stay in the pinned executor image; controller data is never mounted there.
-COPY executor/acp_executor/__init__.py executor/acp_executor/control.py executor/acp_executor/resources.py executor/acp_executor/evidence.py executor/acp_executor/identity.py /opt/acp/acp_executor/
+COPY executor/acp_executor/__init__.py executor/acp_executor/control.py executor/acp_executor/resources.py executor/acp_executor/evidence.py executor/acp_executor/identity.py executor/acp_executor/native.py /opt/acp/acp_executor/
 ENV ACP_EXECUTOR_MODULE_ROOT=/opt/acp PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001
 ENTRYPOINT ["worker"]

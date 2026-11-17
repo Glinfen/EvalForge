@@ -17,6 +17,9 @@ import (
 )
 
 type Backend interface {
+	PublishRegression(context.Context, string, service.RegressionInput) (service.RegressionResponse, error)
+	AssessmentExport(context.Context, string, string) (service.ReportFile, error)
+	ReportHistory(context.Context, string, service.PageInput) (service.ReportPage, error)
 	CreateBadCase(context.Context, string, service.BadCaseInput) (service.BadCaseCreatedResponse, error)
 	ReviseBadCase(context.Context, string, string, service.BadCasePatch) (service.BadCaseCreatedResponse, error)
 	BadCase(context.Context, string, string) (service.BadCaseView, error)
@@ -88,9 +91,17 @@ func NewServer(token string, backend Backend, ready func(context.Context) error)
 	registerEvaluations(app, backend)
 	registerAssessments(app, backend)
 	registerBadCases(app, backend, token)
+	registerRegressionSets(app, backend, token)
+	registerReports(app, backend)
+	// One run preserves the single-run contract. A repeat study starts at three.
+	for _, name := range []string{"PreflightInput", "ExperimentInput", "ExperimentPlan"} {
+		count := app.OpenAPI().Components.Schemas.Map()[name].Properties["repeat_count"]
+		count.Not = &huma.Schema{Type: huma.TypeInteger, Enum: []any{2}}
+		count.Not.PrecomputeMessages()
+	}
 	// Huma does not infer nullable object references from Go pointers. These
 	// response fields are explicitly null when there is no comparison/target.
-	for _, field := range [][2]string{{"AssessmentReport", "comparison"}, {"Score", "target_ref"}} {
+	for _, field := range [][2]string{{"AssessmentReport", "comparison"}, {"FixedReport", "comparison"}, {"Score", "target_ref"}} {
 		schema := app.OpenAPI().Components.Schemas.Map()[field[0]]
 		original := schema.Properties[field[1]]
 		schema.Properties[field[1]] = &huma.Schema{AnyOf: []*huma.Schema{original, {Type: "null"}}}

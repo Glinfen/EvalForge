@@ -61,25 +61,38 @@ async def trial_once(root):
     if run.snapshot.source_kind == "real":
         from acp_executor.catalog import configure_real
         config = configure_real(config, run, root / "input" / "task")
-    config.agent.override_timeout_sec = run.snapshot.config.budget.agent_ms / 1000
+    else:
+        config.agent.override_timeout_sec = run.snapshot.config.budget.agent_ms / 1000
     config.verifier.override_timeout_sec = run.snapshot.config.budget.verifier_ms / 1000
+    from acp_executor.native import limit_phase_timeouts, scoring_config
+    limit_phase_timeouts(config, root / "input/task")
     trial = await Trial.create(config)
+    from acp_executor.agents.patchloop import PatchLoop
+    if isinstance(trial.agent, PatchLoop):
+        # PatchLoop's child process needs a finite deadline to stop before grading.
+        # When Harbor declares no agent limit, only the outer worker lease bounds it.
+        trial.agent.runtime_timeout_sec = trial.agent_timeout_sec or run.snapshot.config.budget.hard_ms / 1000
     from acp_executor.grade import attach_measurements, bundle_trial, verifier_record
-    measured = attach_measurements(trial, preparing_at)
-    if run.snapshot.source_kind == "real":
+    verifier_failure = {}
+    measured = attach_measurements(trial, preparing_at, verifier_failure)
+    if run.snapshot.source_kind == "real" and (root / "input/task/acp-task.json").exists():
         from acp_executor.catalog import attach_workspace_capture
         attach_workspace_capture(trial, read_json(root / "input" / "task" / "acp-task.json"))
     result = await trial.run()
     native = result.model_dump(mode="json")
     atomic_json(shared / "trial-result.json", {"trial": native, "sha256": digest(native)})
-    atomic_json(shared / "verifier-record.json", verifier_record(result, run.snapshot.case.verifier_revision, measured,
-        report_path=trial.paths.verifier_dir / "result.json" if (root / "input/task/acp-task.json").exists() else None))
-    try:
-        bundle_trial(trial.paths.trial_dir, root / "input/task", shared / "replay.zip", os.environ.get(run.snapshot.config.credential_ref, ""))
-    except (OSError, ValueError, KeyError, TypeError):
-        # An unusable replay bundle never invalidates an independently complete
-        # verifier result, nor becomes a substitute empty workspace.
-        (shared / "replay.zip").unlink(missing_ok=True)
+    native_policy = (config.environment.kwargs.get("acp_policy") or {}).get("native")
+    record = verifier_record(result, run.snapshot.case.verifier_revision, measured,
+        contract=scoring_config(root / "input/task")["reward_mapping"],
+        report_path=trial.paths.verifier_dir / "result.json" if (root / "input/task/acp-task.json").exists() else None,
+        verifier_failure=verifier_failure)
+    atomic_json(shared / "verifier-record.json", record)
+    if not native_policy or native_policy["verifier_mode"] == "separate":
+        try:
+            bundle_trial(trial.paths.trial_dir, root / "input/task", shared / "replay.zip", os.environ.get(run.snapshot.config.credential_ref, ""))
+        except (OSError, ValueError, KeyError, TypeError):
+            # An unusable bundle does not invalidate an independently complete verifier result.
+            (shared / "replay.zip").unlink(missing_ok=True)
     failure = result.exception_info
     from harbor.models.trial.error_policy import FailureCause
     verifier_failed = failure is not None and failure.policy.cause == FailureCause.VERIFIER_FAILED
@@ -91,8 +104,8 @@ async def trial_once(root):
     execution = result.agent_execution
     duration = max(0, int((execution.finished_at - execution.started_at).total_seconds() * 1000)) if execution and execution.started_at and execution.finished_at else 0
     # Go publishes verifier evidence and scores after physical stop confirmation.
-    verifier_error = None if result.verifier_result is not None and not verifier_failed else {
-        "category": "verifier_error", "stage": "verifying", "native_type": "MissingVerifierResult",
+    verifier_error = None if record["state"] == "succeeded" else {
+        "category": "verifier_error", "stage": "verifying", "native_type": verifier_failure.get("native_type") or (failure.exception_type if verifier_failed else "MissingVerifierResult"),
         "message": "Harbor verifier result unavailable"}
     payload = {"protocol_version": "2.0", "owner": run.owner.model_dump(),
         "attempt_id": run.attempt_id, "sample_id": run.sample_id, "input_sha256": run.input_sha256,

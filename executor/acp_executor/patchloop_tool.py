@@ -40,20 +40,43 @@ def main():
     if abi_version() < 4:
         raise RuntimeError("evaluation requires Landlock ABI 4 or later")
     repository, scratch = Path(sys.argv[1]), Path(sys.argv[2])
+    mode = sys.argv[3]
+    if mode not in {"native", "fixture"}:
+        raise ValueError("unknown evaluation tool mode")
     read = AccessFS.READ_FILE | AccessFS.READ_DIR | AccessFS.EXECUTE
+    write = (AccessFS.WRITE_FILE | AccessFS.TRUNCATE | AccessFS.MAKE_REG | AccessFS.MAKE_DIR
+             | AccessFS.MAKE_SYM | AccessFS.REMOVE_FILE | AccessFS.REMOVE_DIR | AccessFS.REFER)
     with Ruleset() as rules:
         for name in ("/usr", "/bin", "/lib", "/lib64", "/etc", "/opt/acp/venv",
-                     "/opt/acp/codex/codex-path", "/OpenJarvis/.venv", repository):
+                     "/opt/acp/python", "/opt/acp/codex/codex-path"):
             if Path(name).is_dir():
                 rules.allow_path(name, read)
+        if mode == "native":
+            # Only the checkout and disposable temp tree are writable. The
+            # controller's policy, provider config and journal live in neither.
+            rules.allow_path(repository, read | write)
+            rules.allow_path("/tmp", read | write)
+            for name in ("JAVA_HOME", "GOROOT", "RUSTUP_HOME", "CARGO_HOME", "VIRTUAL_ENV"):
+                if name in os.environ:
+                    root = Path(os.environ[name]).resolve()
+                    if root.is_dir() and root.is_relative_to("/opt") and not root.is_relative_to("/opt/acp") and root != Path("/opt"):
+                        rules.allow_path(root, read)
+        else:
+            rules.allow_path(repository, read)
+            if Path("/OpenJarvis/.venv").is_dir():
+                rules.allow_path("/OpenJarvis/.venv", read)
         for name in ("/dev/urandom", "/dev/random"):
             rules.allow_path(name, AccessFS.READ_FILE)
         rules.allow_path("/dev/null", AccessFS.READ_FILE | AccessFS.WRITE_FILE)
-        rules.allow_path(scratch, read | AccessFS.WRITE_FILE | AccessFS.TRUNCATE | AccessFS.MAKE_REG
-                         | AccessFS.MAKE_DIR | AccessFS.REMOVE_FILE | AccessFS.REMOVE_DIR | AccessFS.REFER)
+        rules.allow_path(scratch, read | write)
         rules.restrict()
     restrict_process()
-    os.execvpe(sys.argv[3], sys.argv[3:], os.environ)
+    # Project dependencies may be installed against the image's original
+    # checkout. Python tools must test the submitted workspace's src layout.
+    source = repository / "src"
+    if mode == "fixture" and source.is_dir() and not source.is_symlink():
+        os.environ["PYTHONPATH"] = str(source)
+    os.execvpe(sys.argv[4], sys.argv[4:], os.environ)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import hashlib
 import json
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from harbor.environments.base import ExecResult
 from harbor.models.agent.context import AgentContext
 from harbor.trial.errors import AgentTimeoutError
 
-from acp_executor.agents.patchloop import ApprovalRequired, PatchLoop, PatchLoopFailure
+from acp_executor.agents.patchloop import ApprovalRequired, PatchLoop, PatchLoopFailure, runtime_command
 from acp_executor.catalog import AGENTS, binding_for, configure_real
 from acp_executor.evidence import digest
 from acp_executor.protocol import Run, run_hash, canonical_json
@@ -32,9 +33,11 @@ def real_run(kind):
     value = json.loads((ROOT / "testdata/vnext/protocol/run.json").read_text("utf-8"))
     config = value["snapshot"]["config"]
     config.update(agent_kind=kind, provider="fixture", model="fixture-model", credential_ref="ACP_FIXTURE_API_KEY")
-    config["versions"].update(agent=AGENTS[kind][0], adapter=AGENTS[kind][1])
+    from acp_executor.task_runtime import MAIN_EVAL_ADAPTER
+    config["versions"].update(agent=AGENTS[kind][0], adapter=MAIN_EVAL_ADAPTER if kind == "patchloop" else AGENTS[kind][1])
+    config["permission_mode"] = "sandboxed_benchmark_v1" if kind == "patchloop" else "codex_exec"
     config["model_parameters"]["reasoning_effort"] = "high"
-    config["budget"].update(agent_ms=60000, verifier_ms=120000, hard_ms=240000, max_cost_usd="1.00")
+    config["budget"].update(agent_ms=60000, verifier_ms=120000, hard_ms=9_000_000, max_cost_usd="1.00")
     value["snapshot"].update(source_kind="real", config_sha256=digest(config))
     value["required_versions"] = config["versions"]
     value["input_sha256"] = run_hash(canonical_json(value))
@@ -78,8 +81,12 @@ def test_main_evaluation_profile_selects_registered_agent(tmp_path, monkeypatch,
     config = next(p["config"] for p in profiles if p["config"]["agent_kind"] == kind)
     source = ROOT / "datasets" / task_name
     suite = source.parents[1]
-    tasks = json.loads((suite / "manifest.json").read_bytes())["tasks"]
-    images = {t["id"]: "sha256:" + digest(t) for t in tasks}
+    definition = json.loads((suite / "manifest.json").read_bytes())
+    if "instances" in definition:
+        from test_native_dataset import binding as native_binding
+        images = {source.name: native_binding(source)}
+    else:
+        images = {t["id"]: "sha256:" + digest(t) for t in definition["tasks"]}
     prepared = tmp_path / "prepared"
     dataset = materialize(suite, images, prepared)
     case = next(t for t in dataset["manifest"]["tasks"] if t["id"] == source.name)
@@ -94,12 +101,37 @@ def test_main_evaluation_profile_selects_registered_agent(tmp_path, monkeypatch,
     trial = configure_real(trial, frozen, task, binding)
     agent = AgentFactory.create_agent_from_config(trial.agent, logs_dir=tmp_path / "logs")
     assert trial.agent.base_url == "https://api.deepseek.com" and trial.agent.model_api_key_name == "DEEPSEEK_API_KEY"
-    assert (trial.agent.model_name, trial.agent.override_timeout_sec) == ("deepseek-flash", 300)
+    assert trial.agent.model_name == "deepseek-flash"
+    assert trial.agent.override_timeout_sec is None
     if kind == "patchloop":
-        assert isinstance(agent, PatchLoop) and agent.config["versions"]["adapter"] == "acp-patchloop-eval-1"
+        assert isinstance(agent, PatchLoop) and agent.config["versions"]["adapter"] == "acp-patchloop-eval-a8ccc0667471-3"
+        assert runtime_command("probe", agent.request()).split()[0] == "/opt/acp/venv/patchloop-main/bin/python"
         assert agent.recipe["case_id"] == task.name
     else:
         assert isinstance(agent, Codex) and "model_reasoning_effort=high" in agent.compile_cli_flags()
+        native = agent._build_effective_config(trial.agent.base_url)
+        assert trial.agent.kwargs["version"] == "0.169.0" and native["web_search"] == "disabled"
+        assert hashlib.sha256(native["developer_instructions"].encode()).hexdigest() == (
+            "344e54c34ef49e8067982f7acb5e5dcaf5e922a987f84fb95979597328c6e2a8")
+        connection = native["model_providers"][native["model_provider"]]
+        assert (connection["request_max_retries"], connection["stream_max_retries"],
+                connection["stream_idle_timeout_ms"]) == (2, 2, 900000)
+
+
+def test_legacy_codex_snapshot_is_readable_but_cannot_launch_an_experiment(tmp_path):
+    from acp_executor.catalog import LEGACY_CODEX, registered_agent
+    from acp_executor.identity import Owner
+
+    run = real_run("codex")
+    for versions in (run.snapshot.config.versions, run.required_versions):
+        versions.agent, versions.adapter = LEGACY_CODEX
+    task = ROOT / "datasets/harbor-mvp/tasks/calculator-division"
+    trial = config_for({"owner": Owner("test", "attempt", "a" * 32, "b" * 64).as_dict(),
+                        "trial_name": "legacy"}, task, tmp_path)
+    assert registered_agent("codex", *LEGACY_CODEX)
+    with pytest.raises(ValueError, match="evaluation_mode_required"):
+        configure_real(trial, run, task, bindings())
+    assert not registered_agent("codex", "0.169.0", LEGACY_CODEX[1])
 
 
 @pytest.mark.parametrize("field", ["effort", "credential", "version", "endpoint", "environment_override", "capability"])
@@ -142,6 +174,8 @@ def test_patchloop_invokes_once_and_passes_only_selected_key(tmp_path, monkeypat
     run = real_run("patchloop")
     recipe = json.loads((ROOT / "datasets/harbor-mvp/tasks/calculator-division/acp-task.json").read_text("utf-8"))
     agent = PatchLoop(logs_dir=tmp_path, acp_config=run.snapshot.config.model_dump(), acp_binding=bindings()["providers"]["fixture"], acp_recipe=recipe)
+    agent.attestation = {"runner": "harbor"}
+    agent.runtime_timeout_sec = 3000
     monkeypatch.setenv("ACP_FIXTURE_API_KEY", "synthetic-selected")
     monkeypatch.setenv("OTHER_API_KEY", "must-not-propagate")
     calls = []
@@ -157,13 +191,16 @@ def test_patchloop_invokes_once_and_passes_only_selected_key(tmp_path, monkeypat
     else:
         asyncio.run(agent.run("fix", Environment(), context))
     assert len(calls) == 1
+    assert calls[0][1]["timeout_sec"] == 3015
     assert calls[0][1]["env"] == {"ACP_FIXTURE_API_KEY": "synthetic-selected"}
     assert "synthetic-selected" not in calls[0][0] and context.metadata["session_id"] == "native-session"
 
 
-def test_evaluation_cannot_run_before_harbor_setup(tmp_path):
+@pytest.mark.parametrize("adapter", ["acp-patchloop-eval-1", "acp-patchloop-eval-a8ccc0667471-1",
+                                     "acp-patchloop-eval-a8ccc0667471-2", "acp-patchloop-eval-a8ccc0667471-3"])
+def test_evaluation_cannot_run_before_harbor_setup(tmp_path, adapter):
     config = real_run("patchloop").snapshot.config.model_dump()
-    config["versions"]["adapter"] = "acp-patchloop-eval-1"
+    config["versions"]["adapter"] = adapter
     agent = PatchLoop(logs_dir=tmp_path, acp_config=config, acp_binding={}, acp_recipe={})
     with pytest.raises(PatchLoopFailure, match="verified Harbor environment"):
         asyncio.run(agent.run("fix", None, AgentContext()))

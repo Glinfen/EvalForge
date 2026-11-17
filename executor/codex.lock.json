@@ -1,27 +1,27 @@
 {
-  "version": "0.157.1",
+  "version": "0.169.0",
   "platform": "linux-x64",
-  "package_url": "https://registry.npmjs.org/@openai/codex/-/codex-0.157.1-linux-x64.tgz",
-  "package_integrity": "sha512-Eac8XlC0nCXSeUjDU9l8yLJ6P9evv1mO+AnvILoNwlegBC7B3AVXqJ05QcMhQX7RcJ3Lk2618ykCb2X2ui8VAQ==",
-  "package_sha256": "7f12677740f439fe4884c7031d9d703e571cecf5ea9fa3a05abd1bbccc2162a8",
+  "package_url": "https://registry.npmjs.org/@openai/codex/-/codex-0.169.0-linux-x64.tgz",
+  "package_integrity": "sha512-o05NyAOCDygSPRo1yinzxvkRSdmsZyBD9E7mbpmjRanSfM8lypqWtQgEo4XfNkwhuCR2aFu8mlGOsQGFXVbVww==",
+  "package_sha256": "89801b4b97faba562eb80fe0a833159ac79399be674022f4b1a0ccab1d153faa",
   "files": [
     {
       "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap",
       "name": "codex-resources/bwrap",
-      "sha256": "77360cb751ccedc5971391444ac86a8a33c15b04d6b4a6fe45f5d25496e62c4c",
-      "bytes": 529776
+      "sha256": "15fd5f2673d2e1c2f80e34e5108462fd014f5e8bbc7b0731f1ab23d1ff1ac140",
+      "bytes": 507960
     },
     {
       "archive_path": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
       "name": "bin/codex",
-      "sha256": "3e2584f3f3829a43a0495011a1cecb2facbe64a2403e2b682351fd9c2983f970",
-      "bytes": 285340072
+      "sha256": "b452ca20f838a8855a88a41050ee4a694033fff4ea3ecdad5633e6e0e8d13f2b",
+      "bytes": 294277432
     },
     {
       "archive_path": "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host",
       "name": "bin/codex-code-mode-host",
-      "sha256": "67b86142bac5cead11b8420cf32d3a2bf88c8868d71733f351ed7c5d95a953e0",
-      "bytes": 73962384
+      "sha256": "e9f2ef68671b2b6ac68902d19e8dafda3f5928e678ecf3f30c74b203a2c403ed",
+      "bytes": 70023704
     },
     {
       "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-path/rg",
@@ -30,15 +30,9 @@
       "bytes": 5408904
     },
     {
-      "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-resources/zsh/bin/zsh",
-      "name": "codex-resources/zsh/bin/zsh",
-      "sha256": "67faaaa89242c4a332e16e508a1977cffc24bf7fca31d4411cdfd101f3831ef3",
-      "bytes": 898480
-    },
-    {
       "archive_path": "package/vendor/x86_64-unknown-linux-musl/codex-package.json",
       "name": "codex-package.json",
-      "sha256": "f2902083d9f7c8973a50bab94aa45dc21e4a291640dae0ddde312e0d94476ddc",
+      "sha256": "28811e0083d220befc827d711fb8c9f4b7f85825b11164ff154e15cfe2540715",
       "bytes": 205
     }
   ]

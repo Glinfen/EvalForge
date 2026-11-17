@@ -151,8 +151,9 @@ func (s *Service) insertGrade(ctx context.Context, tx pgx.Tx, run runner.RunV2, 
 // short business/queue transaction. All selected database evidence is immutable.
 func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in GradeInput, ev domain.EvaluatorRevision) (runner.RunV2, error) {
 	var out runner.RunV2
-	if ev.Network || ev.UsesModel {
-		return out, problem(422, "evaluator_unavailable", "only registered offline evaluators are enabled")
+	nativeReplay := in.Mode == "verifier_replay" && ev.NativeHarborVerifier()
+	if ev.UsesModel || ev.Network != nativeReplay || nativeReplay && !e.Run.Snapshot.Config.Network {
+		return out, problem(422, "evaluator_unavailable", "evaluator network or model requirements are incompatible with this run")
 	}
 	st := store.New(s.Pool)
 	g := &runner.GradeInputV2{Mode: in.Mode, Evaluator: ev, ParentID: in.ParentID, Reason: in.Reason, Nodes: []domain.TraceNode{}, Artifacts: []domain.ArtifactV2{}, Facts: json.RawMessage(`{}`)}

@@ -164,6 +164,10 @@ def test_registered_verifier_report_distinguishes_false_and_process_error(tmp_pa
     report=tmp_path/"report.json";report.write_text('{"verdict":"error","category":"test_not_started"}')
     record=verifier_record(result,"v@1",{},report_path=report)
     assert record["state"]=="failed" and record["passed"] is None
+    from acp_executor.native import HARBOR_REWARDS
+    current = verifier_record(result, "v@2", {}, HARBOR_REWARDS, report_path=report)
+    assert current["state"] == "succeeded" and current["rewards"] == {"reward": 0.0}
+    assert "passed" not in current
     result.verifier_result.rewards={"reward":0.7}
     assert verifier_record(result,"v@1",{})["state"]=="failed"
 
@@ -193,6 +197,23 @@ def test_measurements_follow_pinned_regrade_verifier_boundary(tmp_path):
         assert measured["latency.verifier_ms"]>=0
         assert "latency.agent_ms" not in measured and "latency.setup_ms" not in measured
     asyncio.run(check())
+
+
+def test_verifier_timeout_survives_an_earlier_agent_failure():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from harbor.trial.errors import VerifierTimeoutError
+    from acp_executor.grade import attach_measurements
+    from acp_executor.native import HARBOR_REWARDS
+    trial = SimpleNamespace(agent=SimpleNamespace(run=AsyncMock()),
+                            _run_separate_verifier=AsyncMock(side_effect=VerifierTimeoutError("deadline")))
+    failure = {}
+    measured = attach_measurements(trial, time.monotonic_ns(), failure)
+    with pytest.raises(VerifierTimeoutError):
+        asyncio.run(trial._run_separate_verifier())
+    result = SimpleNamespace(exception_info=None, verifier_result=None)
+    record = verifier_record(result, "native@1", measured, HARBOR_REWARDS, verifier_failure=failure)
+    assert (record["state"], record["rewards"], record["native_type"]) == ("failed", None, "VerifierTimeoutError")
 
 
 @pytest.mark.parametrize("kind",["codex","patchloop"])

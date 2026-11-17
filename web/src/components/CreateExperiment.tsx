@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -7,6 +7,7 @@ import {
   Drawer,
   Form,
   Input,
+  InputNumber,
   Select,
   Space,
 } from "antd";
@@ -15,12 +16,30 @@ import { useNavigate } from "react-router-dom";
 import { api, Model, result } from "../api/client";
 import { clearDraft, readDraft, saveDraft, useAction } from "../api/actions";
 import { Failure } from "./Common";
+import { datasetRole } from "./RegressionSet";
+
+const harborReasons: Record<string, string> = {
+  source_unavailable: "题目源文件未取得",
+  invalid_task: "原题目录或配置无效",
+  source_changed: "文件与锁定版本不一致",
+  multi_step: "需要多步执行",
+  unsupported_environment: "需要其他环境或资源",
+  unsupported_policy: "需要其他权限或网络策略",
+  image_required: "待准备任务镜像",
+  image_source_mismatch: "镜像绑定了其他版本的题目",
+  invalid_image_binding: "镜像或工作目录绑定无效",
+  workspace_mismatch: "镜像工作目录与题目要求不一致",
+  unsupported_artifact: "产物超出支持的工作目录",
+  image_build_failed: "镜像准备失败",
+};
 export default function CreateExperiment({
   open,
   close,
+  preset,
 }: {
   open: boolean;
   close: () => void;
+  preset?: Model<"CatalogDataset">;
 }) {
   const navigate = useNavigate(),
     [form] = Form.useForm<Model<"ExperimentInput">>();
@@ -30,10 +49,19 @@ export default function CreateExperiment({
     enabled: open,
   });
   const selected = Form.useWatch("dataset_version_id", form),
-    profiles = Form.useWatch("profile_ids", form) || [];
+    profiles = Form.useWatch("profile_ids", form) || [],
+    cases = Form.useWatch("case_ids", form) || [],
+    repeats = Form.useWatch("repeat_count", form) ?? 1;
+  const planned = cases.length * profiles.length * repeats;
   const [check, setCheck] = useState<Model<"PreflightView"> | null>(null);
+  const revision = useRef(0);
+  function selectionChanged() {
+    revision.current++;
+    setCheck(null);
+    clearDraft();
+  }
   const preflight = useAction(async (input: Model<"ExperimentInput">) => {
-    const { name, repeat_count, protocol, ...body } = input;
+    const { name, protocol, ...body } = input;
     return result(api.POST("/api/v2/preflight", { body }));
   });
   const submit = useAction(async (body: Model<"ExperimentInput">) => {
@@ -46,9 +74,11 @@ export default function CreateExperiment({
     );
   });
   async function validate() {
+    const requestedRevision = revision.current;
     try {
       const body = await form.validateFields();
-      setCheck(await preflight.mutateAsync(body));
+      const checked = await preflight.mutateAsync(body);
+      if (requestedRevision === revision.current) setCheck(checked);
     } catch {}
   }
   async function launch() {
@@ -69,6 +99,10 @@ export default function CreateExperiment({
     } catch {}
   }
   const dataset = catalog.data?.datasets?.find((d) => d.id === selected);
+  const members = dataset?.harbor?.members;
+  const development = members?.filter(
+    (m) => m.state === "prepared" && m.split === "development",
+  );
   return (
     <Drawer
       title="新建评测"
@@ -98,25 +132,27 @@ export default function CreateExperiment({
         <Form
           form={form}
           layout="vertical"
-          initialValues={
-            readDraft()?.body || {
-              name: "",
-              case_ids: [],
-              profile_ids: [],
-              purpose: "normal",
-              repeat_count: 1,
-              protocol: {
-                comparison_variables: ["agent", "model"],
-                cohort: "autonomous",
-                completion_policy: "artifact_verification",
-                cancellation_policy: "exclude_user_cancelled",
-              },
-            }
-          }
-          onValuesChange={() => {
-            setCheck(null);
-            clearDraft();
+          initialValues={{
+            name: "",
+            case_ids: [],
+            profile_ids: [],
+            purpose: "normal",
+            repeat_count: 1,
+            protocol: {
+              comparison_variables: ["agent", "model"],
+              cohort: "autonomous",
+              completion_policy: "artifact_verification",
+              cancellation_policy: "exclude_user_cancelled",
+            },
+            ...(preset
+              ? {
+                  dataset_version_id: preset.id,
+                  case_ids: preset.case_ids || [],
+                }
+              : {}),
+            ...readDraft()?.body,
           }}
+          onValuesChange={selectionChanged}
         >
           <Form.Item
             name="dataset_version_id"
@@ -127,14 +163,24 @@ export default function CreateExperiment({
               placeholder="选择已登记题集"
               options={catalog.data?.datasets?.map((d) => ({
                 value: d.id,
-                label: `${d.name} · ${d.revision}`,
+                label: `${d.name} · ${d.harbor ? d.revision.slice(0, 12) : d.revision} · ${datasetRole(d.dataset_role)}`,
               }))}
               onChange={() => form.setFieldValue("case_ids", [])}
             />
           </Form.Item>
+          {preset && selected && preset.id !== selected && readDraft() && (
+            <Alert
+              type="warning"
+              message="已恢复上次待确认的评测。若要改用回归集，请选择相应题集版本。"
+            />
+          )}
           <Form.Item
             name="case_ids"
             label="题目"
+            extra={
+              members &&
+              `${members.length} 道原题，${dataset?.case_ids?.length || 0} 道已准备。配置与 worker 状态在预检时检查。`
+            }
             rules={[
               {
                 required: true,
@@ -146,22 +192,59 @@ export default function CreateExperiment({
           >
             <Select
               mode="multiple"
+              maxCount={50}
               placeholder="选择题目"
-              options={dataset?.case_ids?.map((id) => ({
-                value: id,
-                label: id,
-              }))}
+              options={
+                members?.map((m) => ({
+                  value: m.id,
+                  disabled: m.state !== "prepared",
+                  label: [
+                    m.id,
+                    m.split === "development"
+                      ? "开发集"
+                      : m.split === "holdout"
+                        ? "保留集"
+                        : "",
+                    m.reason && (harborReasons[m.reason] || m.reason),
+                    m.verifier_mode && (m.replay ? "支持独立复评" : "仅首次评分"),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                })) ??
+                dataset?.case_ids?.map((id) => ({
+                  value: id,
+                  label: id,
+                }))
+              }
             />
           </Form.Item>
           {dataset && (
-            <Button
-              onClick={() => {
-                form.setFieldValue("case_ids", dataset.case_ids);
-                setCheck(null);
-              }}
-            >
-              选择全部题目
-            </Button>
+            <Space wrap>
+              <Button
+                disabled={
+                  !dataset.case_ids?.length || dataset.case_ids.length > 50
+                }
+                onClick={() => {
+                  form.setFieldValue("case_ids", dataset.case_ids);
+                  selectionChanged();
+                }}
+              >
+                {members ? "选择全部已准备题目" : "选择全部题目"}
+              </Button>
+              {!!development?.length && development.length <= 50 && (
+                <Button
+                  onClick={() => {
+                    form.setFieldValue(
+                      "case_ids",
+                      development.map((m) => m.id),
+                    );
+                    selectionChanged();
+                  }}
+                >
+                  选择已准备的开发题
+                </Button>
+              )}
+            </Space>
           )}
           <Form.Item
             name="profile_ids"
@@ -185,6 +268,33 @@ export default function CreateExperiment({
               }))}
             />
           </Form.Item>
+          <Form.Item
+            name="repeat_count"
+            label="每题每个配置的运行次数"
+            extra="单次评测选 1，一致性评测至少运行 3 次。"
+            rules={[
+              {
+                validator: (_, n) =>
+                  n === 1 || (Number.isInteger(n) && n >= 3 && n <= 100)
+                    ? Promise.resolve()
+                    : Promise.reject(new Error("请输入 1 或 3 至 100 的整数")),
+              },
+            ]}
+          >
+            <InputNumber min={1} max={100} />
+          </Form.Item>
+          <p aria-live="polite">
+            预计 {planned} 个样本（{cases.length} 道题 × {profiles.length}{" "}
+            个配置 × {repeats} 次）
+          </p>
+          {planned > 100 && (
+            <Alert type="warning" message="每次评测最多支持 100 个计划样本" />
+          )}
+          {repeats > 1 && (
+            <p className="muted">
+              每次从固定输入启动独立工作区，使用独立的任务写缓存。按轮逐题入队，每轮轮换起始配置，实际并发由部署的共享额度决定。
+            </p>
+          )}
           <Form.Item name="name" label="评测名称">
             <Input maxLength={120} placeholder="留空使用默认名称" />
           </Form.Item>

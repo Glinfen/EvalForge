@@ -75,3 +75,42 @@ func TestVerifierImportUsesRegisteredMappingAndIndependentOutcome(t *testing.T) 
 		}
 	}
 }
+
+func TestNativeHarborRewardsPreserveTheDatasetOutcome(t *testing.T) {
+	run := runner.RunV2{AttemptID: uuid.NewString(), InitialGradeID: uuid.NewString()}
+	ev := domain.EvaluatorRevision{Name: "harbor-native-verifier", Revision: "1",
+		Config: json.RawMessage(`{"reward_mapping":"harbor_rewards_v1","pass_mapping":"binary_reward_v1"}`)}
+	artifact := domain.ArtifactV2{ID: uuid.NewString(), SHA256: strings.Repeat("c", 64)}
+	for _, tc := range []struct {
+		rewards, passed, status string
+	}{
+		{`{"reward":1.0}`, "true", "valid"},
+		{`{"reward":0}`, "false", "valid"},
+		{`{"reward":0.25}`, "null", "not_supported"},
+		{`{"reward":1,"quality":0.5}`, "null", "not_supported"},
+		{`{"tests":5,"coverage":0.75}`, "null", "not_supported"},
+		{`{}`, "null", "not_supported"},
+	} {
+		raw := []byte(`{"schema":"acp.verifier/2","verifier_revision":"harbor-native-verifier@1","contract":"harbor_rewards_v1","state":"succeeded","measurements":{},"error_category":null,"rewards":` + tc.rewards + `}`)
+		out, err := evaluation.ImportVerifier(run, ev, raw, artifact)
+		if err != nil || out.State != domain.Succeeded || len(out.Scores) != 1 {
+			t.Fatal(tc, out, err)
+		}
+		score := out.Scores[0]
+		if err := score.Validate(); err != nil || score.Status != tc.status || string(score.Value) != tc.passed ||
+			score.Evidence[0].ID != artifact.ID || tc.status == "not_supported" && score.Evidence[0].Pointer != "/rewards" {
+			t.Fatal(tc, score, err)
+		}
+	}
+	ev.Config = json.RawMessage(`{"reward_mapping":"harbor_rewards_v1","pass_mapping":"none"}`)
+	endpoint := []byte(`{"schema":"acp.verifier/2","verifier_revision":"harbor-native-verifier@1","contract":"harbor_rewards_v1","state":"succeeded","measurements":{},"error_category":null,"rewards":{"reward":1}}`)
+	unmapped, err := evaluation.ImportVerifier(run, ev, endpoint, artifact)
+	if err != nil || unmapped.State != domain.Succeeded || unmapped.Scores[0].Status != "not_supported" {
+		t.Fatal(unmapped, err)
+	}
+	raw := []byte(`{"schema":"acp.verifier/2","verifier_revision":"harbor-native-verifier@1","contract":"harbor_rewards_v1","state":"failed","rewards":null,"measurements":{},"error_category":"verifier_error","native_type":"VerifierTimeoutError"}`)
+	out, err := evaluation.ImportVerifier(run, ev, raw, artifact)
+	if err != nil || out.State != domain.Failed || len(out.Scores) != 0 || out.Error.NativeType != "VerifierTimeoutError" {
+		t.Fatal(out, err)
+	}
+}

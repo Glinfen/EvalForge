@@ -29,7 +29,7 @@ func (s SnapshotV2) Validate() error {
 	if err := s.Config.Validate(s.SourceKind); err != nil {
 		return err
 	}
-	if err := (ManifestV2{ProtocolV2, "snapshot", "fixed", []CaseV2{s.Case}}).Validate(); err != nil {
+	if err := (ManifestV2{SchemaVersion: ProtocolV2, SuiteID: "snapshot", Revision: "fixed", Tasks: []CaseV2{s.Case}}).Validate(); err != nil {
 		return err
 	}
 	raw, err := CanonicalJSON(s.Config)
@@ -45,9 +45,16 @@ func BuildSnapshotV2(d DatasetV2, caseID string, p ProfileV2) (json.RawMessage, 
 	if !p.Enabled {
 		return nil, "", fmt.Errorf("profile disabled")
 	}
+	if d.Manifest.Harbor != nil && p.SourceKind != "real" {
+		return nil, "", fmt.Errorf("native Harbor task requires a real profile")
+	}
 	for _, c := range d.Manifest.Tasks {
 		if c.ID == caseID {
-			s := SnapshotV2{ProtocolV2, d.ID, d.ManifestSHA256, d.SourceSHA256, c, p.ID, p.Config, p.ConfigSHA256, p.SourceKind}
+			source := d.SourceSHA256
+			if d.Role == RegressionRole {
+				source = d.Members[caseID].SourceSHA256
+			}
+			s := SnapshotV2{ProtocolV2, d.ID, d.ManifestSHA256, source, c, p.ID, p.Config, p.ConfigSHA256, p.SourceKind}
 			if err := s.Validate(); err != nil {
 				return nil, "", err
 			}

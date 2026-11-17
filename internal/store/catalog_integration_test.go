@@ -43,6 +43,35 @@ func importCatalog(ctx context.Context, pool *pgxpool.Pool, c domain.CatalogRegi
 	}
 	return tx.Commit(ctx)
 }
+func TestNativeInventoryOnlyRegistration(t *testing.T) {
+	pool, ctx := integrationPool(t)
+	if err := platform.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	fixture := readCatalog(t, "fake")
+	fixture.Profiles, fixture.Evaluators = nil, nil
+	manifest := &fixture.Datasets[0].Manifest
+	manifest.Tasks = []domain.CaseV2{}
+	manifest.Harbor = &domain.HarborInventory{Source: "upstream/tasks@1", Members: []domain.HarborMember{
+		{ID: "no-image", State: "blocked", Reason: "image_required", VerifierMode: "shared"},
+	}}
+	if err := importCatalog(ctx, pool, fixture); err != nil {
+		t.Fatal(err)
+	}
+	if err := importCatalog(ctx, pool, fixture); err != nil {
+		t.Fatal(err)
+	}
+	datasets, err := store.New(pool).DatasetsV2(ctx)
+	if err != nil || len(datasets) != 1 || len(datasets[0].Manifest.Tasks) != 0 ||
+		datasets[0].Manifest.Harbor == nil || datasets[0].Manifest.Harbor.Members[0].Reason != "image_required" {
+		t.Fatal("inventory-only version did not round trip", datasets, err)
+	}
+	manifest.Harbor.Members[0].State = "prepared"
+	if err := importCatalog(ctx, pool, fixture); err == nil {
+		t.Fatal("member without executable task was accepted")
+	}
+}
+
 func TestCatalogRegistrationAtomicity(t *testing.T) {
 	pool, ctx := integrationPool(t)
 	if err := platform.Migrate(ctx, pool); err != nil {
@@ -73,7 +102,7 @@ func TestCatalogRegistrationAtomicity(t *testing.T) {
 		}
 	}
 	counts(1)
-	for _, kind := range []string{"profile", "dataset", "evaluator", "missing binding", "ambiguous evidence"} {
+	for _, kind := range []string{"profile", "dataset", "dataset role", "regression lineage", "evaluator", "evaluator identity", "missing binding", "ambiguous evidence"} {
 		t.Run(kind, func(t *testing.T) {
 			c := readCatalog(t, "fake")
 			// This new evaluator is written first; it must be rolled back on any later failure.
@@ -86,8 +115,14 @@ func TestCatalogRegistrationAtomicity(t *testing.T) {
 				c.Profiles[0].Config.Network = !c.Profiles[0].Config.Network
 			case "dataset":
 				c.Datasets[0].SourceSHA256 = strings.Repeat("d", 64)
+			case "dataset role":
+				c.Datasets[0].Role = "independent_evaluation"
+			case "regression lineage":
+				c.Datasets[0].Role = domain.RegressionRole
 			case "evaluator":
 				c.Evaluators[1].CodeSHA256 = strings.Repeat("d", 64)
+			case "evaluator identity":
+				c.Evaluators[1].Name = "conflicting-name"
 			case "missing binding":
 				c.Profiles[0].Preparation.Evidence.DatasetManifestSHA256s = []string{strings.Repeat("0", 64)}
 			case "ambiguous evidence":

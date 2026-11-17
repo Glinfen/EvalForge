@@ -1,14 +1,12 @@
 import json
-import hashlib
 from pathlib import Path
-import shutil
 import sys
 
 import pytest
 
 from acp_executor.evidence import digest
 from acp_executor.control import manifest
-from acp_executor.task_runtime import capture_workspace, check_workspace, validate_real_report
+from acp_executor.task_runtime import capture_workspace, check_workspace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -69,6 +67,13 @@ def test_task_materialization_binds_images_and_installs_immutably(tmp_path, monk
     out = tmp_path / "prepared"
     dataset = materialize(template, images, out)
     assert len(dataset["manifest"]["tasks"]) == 6
+    from harbor.models.trial.config import TrialConfig, TaskConfig
+    from acp_executor.native import limit_phase_timeouts
+    mounted = out / dataset["manifest"]["tasks"][0]["task_path"]
+    trial_config = TrialConfig(task=TaskConfig(path=mounted))
+    trial_config.verifier.override_timeout_sec = 180
+    limit_phase_timeouts(trial_config, mounted)
+    assert trial_config.verifier.override_timeout_sec is None
     import prepare_harbor_tasks
     with monkeypatch.context() as legacy:
         legacy.setattr(prepare_harbor_tasks, "REPLAY_SCHEMA", "acp.replay/1")
@@ -120,31 +125,36 @@ def test_replay_manifest_covers_changed_added_and_deleted_files(tmp_path):
         check_workspace(recipe, snapshot)
 
 
-def test_real_subset_retains_fixed_upstream_inputs():
+def test_real_subset_uses_the_locked_harbor_verifier(tmp_path):
+    from harbor.models.task.task import Task
+    from harbor.models.task.verifier_mode import resolve_task_verifier_mode
+    from prepare_harbor_tasks import convert_real
+    from test_native_dataset import binding
     template = ROOT / "datasets/real-subset"
-    definition = json.loads((template / "manifest.json").read_text("utf-8"))
-    assert definition["steps"] == definition["services"] == len(definition["tasks"]) == 1
-    task = template / definition["tasks"][0]["path"]
-    assert digest(manifest(task)) == definition["tasks"][0]["template_sha256"]
-    assert hashlib.sha256((task / "instruction.md").read_bytes()).hexdigest() == definition["instruction_sha256"]
-    for name, sha in definition["upstream_verifier_sha256s"].items():
-        assert hashlib.sha256((task / "tests" / ("upstream-test.sh" if name == "test.sh" else name)).read_bytes()).hexdigest() == sha
-
-
-@pytest.mark.parametrize("body,resolved,expected", [
-    ('<testcase classname="tests.Test" name="x"/>', True, True),
-    ('<testcase classname="tests.Test" name="x"><failure/></testcase>', False, False),
-    ('', False, None),
-    ('<testcase classname="tests.Test" name="x"><error/></testcase>', False, None),
-    ('<testcase classname="tests.Test" name="x"><skipped/></testcase>', False, None),
-    ('<testcase classname="tests.Test" name="x"/>', False, None),
-])
-def test_real_verifier_requires_executed_tests(tmp_path, body, resolved, expected):
-    junit = tmp_path / "junit.xml"
-    junit.write_text("<testsuites><testsuite>" + body + "</testsuite></testsuites>")
-    report = {"resolved": resolved, "parsed_counts": {"ERROR": 0}}
-    if expected is None:
-        with pytest.raises(ValueError):
-            validate_real_report(report, junit, ["tests/test.py::Test::x"])
-    else:
-        assert validate_real_report(report, junit, ["tests/test.py::Test::x"]) is expected
+    case = json.loads((template / "manifest.json").read_bytes())["instances"][0]
+    source = template / "tasks" / case["instance_id"]
+    assert {f["path"]: f["sha256"] for f in manifest(source)} == case["files"]
+    copied = tmp_path / "copied"
+    convert_real(source, copied)
+    assert manifest(copied / "tasks") == manifest(template / "tasks")
+    assert (copied / "manifest.json").read_bytes() == (template / "manifest.json").read_bytes()
+    image = binding(source)
+    image["workspace"] = "/OpenJarvis"
+    out = tmp_path / "prepared"
+    result = materialize(copied, {source.name: image}, out)
+    prepared = out / result["manifest"]["tasks"][0]["task_path"]
+    assert manifest(prepared / "tests") == manifest(source / "tests")
+    assert (prepared / "instruction.md").read_bytes() == (source / "instruction.md").read_bytes()
+    task = Task(prepared)
+    assert resolve_task_verifier_mode(task.config).value == "shared"
+    assert task.config.verifier.timeout_sec == 3000 and task.config.artifacts == []
+    assert not (prepared / "acp-task.json").exists() and not (prepared / "solution").exists()
+    catalog_doc = json.loads((out / "catalog.json").read_bytes())
+    verifier = catalog_doc["evaluators"][0]
+    assert verifier["network"] and verifier["config"]["mode"] == "initial_only"
+    assert verifier["config"]["reward_mapping"] == "harbor_rewards_v1"
+    assert verifier["config"]["pass_mapping"] == "binary_reward_v1"
+    (copied / "tasks" / source.name / "tests/config.json").write_text("{}")
+    with pytest.raises(ValueError, match="source_changed"):
+        materialize(copied, {source.name: image}, tmp_path / "rejected")
+    assert not (tmp_path / "rejected").exists()

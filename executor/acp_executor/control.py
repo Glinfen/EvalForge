@@ -23,8 +23,8 @@ from acp_executor.resources import (Docker, DockerError, InventoryChanged, Owner
 
 def manifest(directory: Path) -> list[dict]:
     result, total = [], 0
-    for path in sorted(directory.rglob("*")):
-        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+    for path in sorted(directory.rglob("*"), key=lambda item: item.relative_to(directory).parts):
+        if path.is_symlink() or path.is_junction() or not (path.is_file() or path.is_dir()):
             raise ValueError("unsafe task entry")
         if path.is_file():
             size = path.stat().st_size
@@ -94,6 +94,11 @@ def prepare(request, root, owner, docker):
         files = manifest(task)
         if digest(files) != case["baseline_sha256"]:
             raise ValueError("prepared task fingerprint mismatch")
+        if grading:
+            from acp_executor.native import MARKER, dataset_verifier, settings
+            direct = (task / MARKER).is_file() and dataset_verifier(settings(task))
+            if grading["evaluator"]["network"] != direct:
+                raise ValueError("replay network policy differs from the registered task")
         if not destination.exists():
             shutil.copytree(task, destination)
         if manifest(destination) != files:
@@ -110,14 +115,28 @@ def prepare(request, root, owner, docker):
             "image_id": image["Id"], "mounts": mounts, "nano_cpus": 1_000_000_000,
             "memory_bytes": 1_073_741_824, "pids_limit": 256,
             "create": "not_requested", "start": "not_requested"}
-    atomic_json(path, plan)
     if os.geteuid() == 0:
         os.chown(root / "shared", 10001, 10001)
     elif os.geteuid() != 10001:
         raise PermissionError("worker must use UID 10001")
     os.chmod(root / "shared", 0o750)
-    for item in destination.rglob("*"):
-        os.chmod(item, 0o755 if item.is_dir() else 0o444)
+    if destination.exists():
+        seal_task_inputs(destination)
+    atomic_json(path, plan)
+
+
+def seal_task_inputs(task):
+    from acp_executor.native import MARKER
+    marker = task / MARKER
+    pinned = read_json(marker).get("executable_inputs") if marker.is_file() else None
+    executable = set(pinned) if pinned is not None else None
+    for item in task.rglob("*"):
+        if item.is_dir():
+            os.chmod(item, 0o755)
+        else:
+            runnable = (item.relative_to(task).as_posix() in executable if executable is not None
+                        else item.stat().st_mode & 0o111)
+            os.chmod(item, 0o555 if runnable else 0o444)
 
 
 def prepare_grade_evidence(request, root):
@@ -164,11 +183,19 @@ def validate_plan(request, root, owner, plan):
         raise OwnershipError("unexpected child image")
     real = request["run"]["snapshot"]["source_kind"] == "real"
     limits = (1_000_000_000, 2_147_483_648, 256) if real else (500_000_000, 268_435_456, 64)
+    from acp_executor.native import MARKER, dataset_verifier, settings
+    native_task = root / "input" / "task"
+    native = settings(native_task) if real and (native_task / MARKER).is_file() else None
+    if native:
+        limits = (int(native["cpus"] * 1_000_000_000), native["memory_mb"] * 1024 * 1024, 256)
     if (plan["nano_cpus"], plan["memory_bytes"], plan["pids_limit"]) != limits:
         raise OwnershipError("unexpected child limits")
-    internal = not (real and role == "agent" and request["run"]["snapshot"]["config"]["network"])
+    internal = not (real and (role == "agent" or dataset_verifier(native)) and request["run"]["snapshot"]["config"]["network"])
     if plan.get("network_internal", True) != internal:
         raise OwnershipError("unexpected child network policy")
+    if "verifier_disconnect" in plan and (not native or dataset_verifier(native) or native["verifier_mode"] != "shared" or internal
+            or role != "agent" or plan["verifier_disconnect"] not in {"requested", "confirmed"}):
+        raise OwnershipError("unexpected verifier network transition")
     for mount in plan["mounts"]:
         if mount["type"] == "volume":
             if (mount["source"], mount["target"]) != (project + "-scratch", "/scratch"):

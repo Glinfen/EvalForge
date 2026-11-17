@@ -46,7 +46,15 @@ func (s *Store) ProfileV2(ctx context.Context, id string) (domain.ProfileV2, err
 	return p, err
 }
 func (s *Store) SeedDatasetV2(ctx context.Context, m domain.ManifestV2, sourceSHA string) (domain.DatasetV2, error) {
-	d := domain.DatasetV2{ID: uuid.NewString(), SourceSHA256: sourceSHA, Manifest: m}
+	return s.seedRegisteredDataset(ctx, domain.DatasetRegistration{Manifest: m, SourceSHA256: sourceSHA})
+}
+func (s *Store) seedRegisteredDataset(ctx context.Context, entry domain.DatasetRegistration) (domain.DatasetV2, error) {
+	m, sourceSHA := entry.Manifest, entry.SourceSHA256
+	role := entry.Role
+	if role == "" {
+		role = "registered"
+	}
+	d := domain.DatasetV2{ID: uuid.NewString(), SourceSHA256: sourceSHA, Manifest: m, Role: role}
 	if err := m.Validate(); err != nil {
 		return d, err
 	}
@@ -55,9 +63,9 @@ func (s *Store) SeedDatasetV2(ctx context.Context, m domain.ManifestV2, sourceSH
 		return d, err
 	}
 	d.ManifestSHA256 = domain.SHA256(raw)
-	err = s.db.QueryRow(ctx, `INSERT INTO dataset_versions(id,name,version,manifest_sha256,source_sha256,manifest_json,protocol_major) VALUES($1,$2,$3,$4,$5,$6,2) ON CONFLICT(name,version) DO NOTHING RETURNING id`, d.ID, m.SuiteID, m.Revision, d.ManifestSHA256, sourceSHA, raw).Scan(&d.ID)
+	err = s.db.QueryRow(ctx, `INSERT INTO dataset_versions(id,name,version,manifest_sha256,source_sha256,manifest_json,protocol_major,dataset_role) VALUES($1,$2,$3,$4,$5,$6,2,$7) ON CONFLICT(name,version) DO NOTHING RETURNING id`, d.ID, m.SuiteID, m.Revision, d.ManifestSHA256, sourceSHA, raw, role).Scan(&d.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = s.db.QueryRow(ctx, `SELECT id FROM dataset_versions WHERE name=$1 AND version=$2 AND manifest_sha256=$3 AND source_sha256=$4 AND manifest_json=$5::jsonb AND protocol_major=2`, m.SuiteID, m.Revision, d.ManifestSHA256, sourceSHA, raw).Scan(&d.ID)
+		err = s.db.QueryRow(ctx, `SELECT id FROM dataset_versions WHERE name=$1 AND version=$2 AND manifest_sha256=$3 AND source_sha256=$4 AND manifest_json=$5::jsonb AND protocol_major=2 AND dataset_role=$6`, m.SuiteID, m.Revision, d.ManifestSHA256, sourceSHA, raw, role).Scan(&d.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = ErrConflict
 		}
@@ -65,9 +73,15 @@ func (s *Store) SeedDatasetV2(ctx context.Context, m domain.ManifestV2, sourceSH
 	return d, err
 }
 func (s *Store) DatasetV2(ctx context.Context, id string) (domain.DatasetV2, error) {
+	return scanDatasetV2(s.db.QueryRow(ctx, `SELECT `+datasetV2Columns+` FROM catalog_datasets_v2 WHERE id=$1`, id))
+}
+
+const datasetV2Columns = `id,manifest_sha256,source_sha256,manifest_json,dataset_role,regression_number,COALESCE(regression_parent_id::text,''),members`
+
+func scanDatasetV2(row pgx.Row) (domain.DatasetV2, error) {
 	var d domain.DatasetV2
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT id,manifest_sha256,source_sha256,manifest_json FROM dataset_versions WHERE id=$1 AND protocol_major=2`, id).Scan(&d.ID, &d.ManifestSHA256, &d.SourceSHA256, &raw)
+	err := row.Scan(&d.ID, &d.ManifestSHA256, &d.SourceSHA256, &raw, &d.Role, &d.RegressionNumber, &d.ParentID, &d.Members)
 	if err != nil {
 		return d, err
 	}

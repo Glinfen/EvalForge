@@ -33,6 +33,22 @@ func TestAcceptanceConfiguration(t *testing.T) {
 			}
 		})
 	}
+	for _, count := range []int{3, 0, 2, 101} {
+		plan.RepeatCount = &count
+		raw, _ = json.Marshal(plan)
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		bound, hash, err := loadAcceptance(path)
+		if count == 3 {
+			if err != nil || bound.PlannedRepeats() != count || hash == c.AcceptanceManifestSHA256 {
+				t.Fatal("repeat count missing from acceptance identity", err)
+			}
+		} else if err == nil {
+			t.Fatalf("accepted invalid repeat count %d", count)
+		}
+	}
+	plan.RepeatCount = nil
 	plan.Profiles = append(plan.Profiles, plan.Profiles[0])
 	raw, _ = json.Marshal(plan)
 	os.WriteFile(path, raw, 0600)

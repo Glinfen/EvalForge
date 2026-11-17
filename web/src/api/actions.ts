@@ -38,8 +38,11 @@ export function readDraft(): Draft | null {
 }
 export function saveDraft(body: Draft["body"]): Draft {
   const old = readDraft();
+  // Pending single-run requests saved by v0.2-A can omit repeat_count.
+  const fingerprint = ({ repeat_count = 1, ...rest }: Draft["body"]) =>
+    JSON.stringify({ ...rest, repeat_count });
   const value =
-    old && JSON.stringify(old.body) === JSON.stringify(body)
+    old && fingerprint(old.body) === fingerprint(body)
       ? old
       : { body, key: crypto.randomUUID() };
   sessionStorage.setItem(draftKey, JSON.stringify(value));

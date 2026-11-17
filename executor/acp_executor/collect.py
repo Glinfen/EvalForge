@@ -47,6 +47,19 @@ def collect(root: Path, run) -> dict:
         if target.is_symlink() or target.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("invalid collection manifest")
         return json.loads(target.read_text("utf-8"))
+    try:
+        return _collect(root, run, verifier_only=False)
+    except (ValueError, KeyError, TypeError, OSError, RecursionError):
+        # Trace, log and replay limits apply to those artifacts independently
+        # of the completed Harbor verifier. Never publish the offending bytes.
+        if not (shared / "verifier-record.json").is_file():
+            raise
+        return _collect(root, run, verifier_only=True)
+
+
+def _collect(root, run, *, verifier_only):
+    shared = root / "shared"
+    target = shared / "collection.json"
     redactor = Redactor([os.environ.get(run.snapshot.config.credential_ref, "")])
     base = shared / "snapshots" / CONVERTER
     base.mkdir(parents=True, exist_ok=True)
@@ -74,12 +87,28 @@ def collect(root: Path, run) -> dict:
             raw_total += len(data)
         return value, path
 
+    def finish(trajectory, coverage, guards):
+        summary = {"schema": "acp.collection/1", "attempt_id": run.attempt_id,
+                   "converter_revision": CONVERTER, "atif_schema": trajectory["schema_version"] if trajectory else "unavailable",
+                   "native_delivery": "terminal", "coverage": coverage, "reasons": sorted(set(reasons)), "sources": sources,
+                   "guardrail_events": guards}
+        trace, _ = (artifact(canonical_json(trajectory), "atif", "trajectory") if trajectory is not None
+                    else artifact(canonical_json(summary), "trace_manifest", "manifest"))
+        value = {**summary, "artifacts": artifacts, "trace_artifact_id": trace["artifact_id"]}
+        atomic_json(target, value)
+        return value
+
     for name, role in (("verifier-record.json", "verifier_record"), ("replay.zip", "replay_bundle")):
         path = shared / name
+        if verifier_only and role == "replay_bundle":
+            break
         if path.exists():
             if path.is_symlink() or not path.is_file() or path.stat().st_size > FILE_LIMIT:
                 raise ValueError("unsafe grade evidence")
             artifact(path.read_bytes(), role, name)
+    if verifier_only:
+        reasons.append("optional_evidence_unavailable")
+        return finish(None, "gapped", [])
     candidates = []
     for directory in (shared / "harbor",):
         if not directory.exists():
@@ -193,18 +222,7 @@ def collect(root: Path, run) -> dict:
         reasons.append("conversion_failed")
     if reasons:
         coverage = "gapped"
-    atif = None
-    if trajectory is not None:
-        atif, _ = artifact(canonical_json(trajectory), "atif", "trajectory")
-    summary = {"schema": "acp.collection/1", "attempt_id": run.attempt_id,
-               "converter_revision": CONVERTER, "atif_schema": trajectory["schema_version"] if trajectory else "unavailable",
-               "native_delivery": "terminal", "coverage": coverage, "reasons": sorted(set(reasons)), "sources": sources,
-               "guardrail_events": guards}
-    if atif is None:
-        atif, _ = artifact(canonical_json(summary), "trace_manifest", "manifest")
-    value = {**summary, "artifacts": artifacts, "trace_artifact_id": atif["artifact_id"]}
-    atomic_json(target, value)
-    return value
+    return finish(trajectory, coverage, guards)
 
 
 def reconvert(root: Path, run, destination: str) -> dict:

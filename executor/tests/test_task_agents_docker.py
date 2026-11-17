@@ -42,19 +42,23 @@ def trial_case(tmp_path):
         atomic_json(root / "owner.json", owner.as_dict())
         (root / "owner.json").chmod(0o644)
         roots.append((root, owner))
-        recipe = read_json(task / "acp-task.json")
+        recipe = read_json(task / "acp-task.json") if (task / "acp-task.json").is_file() else None
         config = config_for({"owner": owner.as_dict(), "trial_name": "trial"}, task, shared)
         run = real_run("codex" if agent == "patch" else agent)
+        if recipe is None:
+            run.snapshot.config.network = True
         assert read_json(Path("/opt/acp/agent-bindings.json")) == bindings(), "verification image must bake the fixed loopback bindings"
         config = configure_real(config, run, task)
         if agent == "patch":
             config.agent = AgentConfig(import_path="task_patch_agent:FixedPatch", kwargs={"patch": PATCHES[case_id], "correct": correct})
-        config.verifier.override_timeout_sec = 180
+        if recipe is not None:
+            config.verifier.override_timeout_sec = 180
         if agent != "patch":
             os.environ["ACP_FIXTURE_API_KEY"] = "synthetic-selected"
             os.environ["UNSELECTED_API_KEY"] = "synthetic-unselected"
         trial = await Trial.create(config)
-        attach_workspace_capture(trial, recipe)
+        if recipe is not None:
+            attach_workspace_capture(trial, recipe)
         if agent != "patch":
             async def transport(event):
                 env = trial.agent_environment
@@ -64,7 +68,7 @@ def trial_case(tmp_path):
                 ready = await env.exec("for i in $(seq 1 100); do test -f /tmp/acp-stub-ready && exit 0; sleep .05; done; exit 1", timeout_sec=10)
                 assert ready.return_code == 0
             trial.add_hook(TrialEvent.AGENT_START, transport)
-        result = await asyncio.wait_for(trial.run(), 240)
+        result = await asyncio.wait_for(trial.run(), trial.verifier_timeout_sec + 180)
         atomic_json(root / "trial-result.json", result.model_dump(mode="json"))
         plans = [read_json(p) for p in (shared / "intents").glob("*.json")]
         rows = inventory(Docker(), owner, plans)
@@ -101,10 +105,13 @@ def trial_case(tmp_path):
 
 @pytest.mark.parametrize("case_id", sorted(PATCHES))
 @pytest.mark.parametrize("correct", [True, False])
-def test_fixed_patches_through_separate_harbor_verifier(trial_case, case_id, correct):
+def test_fixed_patches_through_harbor_verifier(trial_case, case_id, correct):
     result, paths = asyncio.run(trial_case(case_id, correct=correct))
     assert result.exception_info is None, result.exception_info
     assert result.verifier_result.rewards == {"reward": float(correct)}
+    if case_id == "open-jarvis__OpenJarvis-465":
+        assert float(paths.reward_text_path.read_text()) == float(correct)
+        return
     report = read_json(paths.verifier_dir / "result.json")
     assert report["verdict"] == ("passed" if correct else "failed")
     assert report["workspace"]["files"]

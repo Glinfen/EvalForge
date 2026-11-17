@@ -15,7 +15,9 @@
 
 上文保留 TASK-01 的历史范围；当前生产生命周期已由 TASK-06 接入 Go/River。正式 agent 仍复用 Harbor 的环境、产物传输、独立 verifier 与 Codex adapter，没有复制 agent 执行循环。
 
-- Codex 固定 `@openai/codex` 的 `0.157.1-linux-x64` 官方 npm 包，包 SHA-256/SRI 与六个运行文件指纹见 `codex.lock.json`。仅解包已登记成员，不执行 npm 安装脚本；容器启动核对实际路径、二进制指纹与版本，禁止回退到动态安装。Harbor 原 Codex adapter 文件指纹为 `3697e51e7b44447e965c83c56dec9197ae1021ea7087f804ca9451d568fbafa5`。
+当前默认 PatchLoop 评测从 `main` 提交 `a8ccc0667471624a7787b82e26615d6b8e05a360` 同时导出运行时和 benchmark 驱动。独立解释器加载该提交的源码，配置规则按实际工具策略版本生效。下列 PatchLoop CLI 指纹用于交互适配器和历史版本。[评测依赖锁](patchloop-eval.lock.json)
+
+- Codex 默认使用 `@openai/codex` 的 `0.169.0-linux-x64` 官方 npm 包。包的 SHA-256、SRI 和五个 CLI 运行文件指纹记录在 `codex.lock.json`。容器启动时核对可执行文件的路径、指纹和版本。Harbor 原 Codex 适配器文件指纹为 `3697e51e7b44447e965c83c56dec9197ae1021ea7087f804ca9451d568fbafa5`。0.169.0 使用 14 题实验的开发者指令、禁用网页搜索和 Responses 重试参数。[评测指令](acp_executor/codex-swe-rebench.md)
 - PatchLoop 只调用锁定源码的公开 `run` 与只读 `session show` CLI。原始来源清单为 `491edf68aa1876d25764682dd8623eced59cd76fea2b3ed4c54190abbeaeea3f`；显式补丁 `patches/patchloop-policy-binding.patch` 的 SHA-256 为 `5e95d3975325f117a3adf872c7e65d96df8e388eb71b1feb60d8c56f7e4373eb`，修补后的来源为 `9b0db124ab795541db358fa4427d2fee52f5dd0627afa26c3fdf41470d81fe75`。三者由 `patchloop.lock.json` 和准备脚本校验。这是 0.1.0 的固定修补版本，不冒充未修改的发行版。
 - 修补只涉及 CLI 和 ToolPolicy 的配置规则绑定：在 gateway 增加能力/契约字段后按有效版本绑定冻结配置；持久化规则和 grants 保留原版本，不能借此续期。原版回归为 allow/deny 两项失败，修补后相关策略检查 68 passed；Windows junction 权限用例跳过 1 项。关联仓库有其他进行中的改动，因此本任务保留其工作区及 v1 原来源，通过独立构建目录应用这份可审阅补丁；未复用旧实验的审批/恢复循环。
 - 任务转换、原始 verifier 来源与选择限制见 `datasets/harbor-mvp/README.md`、`datasets/real-subset/README.md`。固定补丁和回环 API 验证兼容性，不证明真实模型解题效果或无人值守行为。

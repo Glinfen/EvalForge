@@ -1,0 +1,11 @@
+{
+  "repeat_count": 3,
+  "cases": [
+    {"id": "G04", "runs": ["pass", "pass", "fail"], "classification": "mixed", "passed": 2, "failed": 1},
+    {"id": "G05", "runs": ["pass", "pass", "error"], "classification": "incomplete", "passed": 2, "failed": 0},
+    {"id": "all-fail", "runs": ["fail", "fail", "fail"], "classification": "all_fail", "passed": 0, "failed": 3},
+    {"id": "all-pass", "runs": ["pass", "pass", "pass"], "classification": "all_pass", "passed": 3, "failed": 0},
+    {"id": "assisted-or-replaced", "runs": ["pass", "human", "retry"], "classification": "incomplete", "passed": 1, "failed": 0},
+    {"id": "no-valid-scores", "runs": ["missing", "cancel", "pending"], "classification": "incomplete", "passed": 0, "failed": 0}
+  ]
+}

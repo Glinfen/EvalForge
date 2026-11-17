@@ -75,7 +75,8 @@ type VerifierConfig struct {
 }
 
 func Verifier(e domain.EvaluatorRevision) (c VerifierConfig, err error) {
-	if json.Unmarshal(e.Config, &c) != nil || c.Mode != "verifier_replay" || c.RewardMapping != "binary_reward_v1" || !domain.SHA256Pattern.MatchString(c.SourceSHA256) || !domain.SHA256Pattern.MatchString(c.BaselineSHA256) || !domain.SHA256Pattern.MatchString(c.ReplayIdentitySHA256) || !SafePath(c.TaskPath) || e.Network || e.UsesModel || e.TimeoutMS <= 0 || e.TimeoutMS > 300000 {
+	native := e.NativeHarborVerifier()
+	if json.Unmarshal(e.Config, &c) != nil || c.Mode != "verifier_replay" || !domain.OneOf(c.RewardMapping, "binary_reward_v1", domain.HarborRewards) || !domain.SHA256Pattern.MatchString(c.SourceSHA256) || !domain.SHA256Pattern.MatchString(c.BaselineSHA256) || !domain.SHA256Pattern.MatchString(c.ReplayIdentitySHA256) || !SafePath(c.TaskPath) || e.Network != native || e.UsesModel || e.TimeoutMS <= 0 || e.TimeoutMS > domain.MaxHardMS {
 		err = errors.New("unregistered verifier replay")
 	}
 	return
@@ -85,43 +86,58 @@ func SafePath(p string) bool {
 }
 
 type VerifierRecord struct {
-	Schema        string                 `json:"schema"`
-	Revision      string                 `json:"verifier_revision"`
-	Contract      string                 `json:"contract"`
-	State         string                 `json:"state"`
-	Passed        *bool                  `json:"passed"`
-	Rewards       map[string]json.Number `json:"rewards"`
-	Measurements  map[string]int64       `json:"measurements"`
-	ErrorCategory *string                `json:"error_category"`
+	Schema        string                      `json:"schema"`
+	Revision      string                      `json:"verifier_revision"`
+	Contract      string                      `json:"contract"`
+	State         string                      `json:"state"`
+	Passed        *bool                       `json:"passed" contract:"optional"`
+	Rewards       *map[string]json.RawMessage `json:"rewards"`
+	Measurements  map[string]int64            `json:"measurements"`
+	ErrorCategory *string                     `json:"error_category"`
+	NativeType    string                      `json:"native_type,omitempty" contract:"optional"`
 }
 
 func ImportVerifier(run runner.RunV2, e domain.EvaluatorRevision, record []byte, artifact domain.ArtifactV2) (runner.EvaluationV2, error) {
 	v := runner.EvaluationV2{GradeRunID: run.InitialGradeID, State: domain.Succeeded, Scores: []domain.Score{}}
 	var r VerifierRecord
-	if domain.DecodeStrict(record, &r) != nil || r.Schema != "acp.verifier/1" || r.Revision != e.Name+"@"+e.Revision || r.Contract != "binary_reward_v1" {
-		return v, errors.New("verifier report binding mismatch")
-	}
 	var config struct {
 		RewardMapping string `json:"reward_mapping"`
+		PassMapping   string `json:"pass_mapping"`
 	}
 	_ = json.Unmarshal(e.Config, &config)
-	if r.State != "succeeded" || r.Passed == nil || len(r.Rewards) != 1 {
+	contract, schema := "binary_reward_v1", "acp.verifier/1"
+	if config.RewardMapping == domain.HarborRewards {
+		contract, schema = domain.HarborRewards, "acp.verifier/2"
+	}
+	if domain.DecodeStrict(record, &r) != nil || r.Schema != schema || r.Revision != e.Name+"@"+e.Revision || r.Contract != contract {
+		return v, errors.New("verifier report binding mismatch")
+	}
+	if r.State != "succeeded" || r.Rewards == nil {
 		v.State = domain.Failed
-		v.Error = &runner.ProtocolErrorV2{Category: "verifier_error", Stage: "verifying", Message: "registered verifier report failed"}
+		v.Error = &runner.ProtocolErrorV2{Category: "verifier_error", Stage: "verifying", NativeType: r.NativeType, Message: "registered verifier report failed"}
 		return v, nil
 	}
-	reward, err := r.Rewards["reward"].Float64()
-	if err != nil || reward != 0 && reward != 1 || *r.Passed != (reward == 1) {
-		return v, errors.New("invalid binary verifier report")
+	rewards := *r.Rewards
+	for _, raw := range rewards {
+		if len(raw) == 0 || raw[0] != '-' && (raw[0] < '0' || raw[0] > '9') {
+			return v, errors.New("invalid numeric Harbor reward")
+		}
 	}
-	status, reason, value := "valid", "", json.RawMessage("false")
-	if *r.Passed {
-		value = json.RawMessage("true")
+	raw, hasReward := rewards["reward"]
+	reward, err := json.Number(raw).Float64()
+	binary := hasReward && len(rewards) == 1 && err == nil && (reward == 0 || reward == 1)
+	if contract == "binary_reward_v1" && (!binary || r.Passed == nil || *r.Passed != (reward == 1)) {
+		return v, errors.New("verifier verdict disagrees with rewards")
 	}
-	if config.RewardMapping != "binary_reward_v1" {
-		status, reason, value = "not_supported", "reward_mapping_unregistered", json.RawMessage("null")
+	status, reason, value, pointer := "not_supported", "reward_mapping_unregistered", json.RawMessage("null"), "/rewards"
+	registeredBinary := config.RewardMapping == "binary_reward_v1" || (config.RewardMapping == domain.HarborRewards && config.PassMapping == "binary_reward_v1")
+	if binary && registeredBinary {
+		status, reason, value, pointer = "valid", "", json.RawMessage("false"), "/rewards/reward"
+		if reward == 1 {
+			value = json.RawMessage("true")
+		}
 	}
-	score := domain.Score{ID: uuid.NewSHA1(uuid.MustParse(run.InitialGradeID), []byte("task.pass/"+run.AttemptID)).String(), GradeRunID: run.InitialGradeID, MetricKey: "task.pass", MetricVersion: "1", TargetKind: "attempt", TargetKey: run.AttemptID, Status: status, ReasonCode: reason, ValueType: "boolean", Value: value, Unit: "boolean", Source: "verifier", ProducerRevision: e.Name + "@" + e.Revision, Evidence: []domain.EvidenceRef{{Kind: "artifact", ID: artifact.ID, SHA256: artifact.SHA256, Pointer: "/rewards/reward"}}, CreatedAt: time.Now().UTC()}
+	score := domain.Score{ID: uuid.NewSHA1(uuid.MustParse(run.InitialGradeID), []byte("task.pass/"+run.AttemptID)).String(), GradeRunID: run.InitialGradeID, MetricKey: "task.pass", MetricVersion: "1", TargetKind: "attempt", TargetKey: run.AttemptID, Status: status, ReasonCode: reason, ValueType: "boolean", Value: value, Unit: "boolean", Source: "verifier", ProducerRevision: e.Name + "@" + e.Revision, Evidence: []domain.EvidenceRef{{Kind: "artifact", ID: artifact.ID, SHA256: artifact.SHA256, Pointer: pointer}}, CreatedAt: time.Now().UTC()}
 	v.Scores = append(v.Scores, score)
 	return v, nil
 }

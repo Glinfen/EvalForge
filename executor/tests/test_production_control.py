@@ -8,8 +8,8 @@ from acp_executor.protocol import Budget
 
 
 def test_budget_ceiling_matches_worker_timeout():
-    for field,value in (("agent_ms",1_200_001),("verifier_ms",300_001),("hard_ms",1_800_001)):
-        budget = dict(mode="artifact_verification",agent_ms=1,verifier_ms=1,hard_ms=1_800_000,max_cost_usd="0.00")
+    for field,value in (("agent_ms",1_200_001),("verifier_ms",3_600_001),("hard_ms",10_800_001)):
+        budget = dict(mode="artifact_verification",agent_ms=1,verifier_ms=1,hard_ms=10_800_000,max_cost_usd="0.00")
         budget[field] = value
         with pytest.raises(ValueError):
             Budget(**budget)

@@ -152,6 +152,11 @@ class RealAcceptanceTests(unittest.TestCase):
     def execute(self):
         real.execute(self.plan, self.state, lambda: None, self.clients.__getitem__)
 
+    def enable_legacy_replay(self):
+        for cell in self.plan["cells"][2:]:
+            cell["replay_evaluator_id"] = "00000000-0000-4000-8000-000000000030"
+            self.clients[cell["origin"]].replay_bundle = True
+
     def test_fixed_matrix_and_no_duplicate_on_ambiguous_submit(self):
         real.validate(self.plan)
         first = next(iter(self.clients.values()))
@@ -162,7 +167,7 @@ class RealAcceptanceTests(unittest.TestCase):
         self.execute()
         self.assertEqual(self.state["known_cost_usd"], "0.40")
         self.assertEqual(sum(map(lambda c: len(c.creates), self.clients.values())), 4)
-        self.assertEqual(sum(c.regrades for c in self.clients.values()), 2)
+        self.assertEqual(sum(c.regrades for c in self.clients.values()), 0)
         self.assertEqual(self.state["state"], "observations_complete")
         for cell in self.state["cells"]:
             offline = cell["assessment"]["experiment_operation_costs"]["deterministic_verification"]
@@ -191,6 +196,7 @@ class RealAcceptanceTests(unittest.TestCase):
                 self.assertEqual(self.state["known_cost_usd"], amount)
 
     def test_missing_replay_evidence_counts_cost_and_observes_next_cell_within_budget(self):
+        self.enable_legacy_replay()
         third = self.clients[self.plan["cells"][2]["origin"]]
         third.replay_bundle = False
         fourth = self.clients[self.plan["cells"][3]["origin"]]
@@ -227,6 +233,7 @@ class RealAcceptanceTests(unittest.TestCase):
                     self.assertNotIn("replay_grade_id", record)
 
     def test_only_domain_evidence_rejection_completes_replay_without_grade(self):
+        self.enable_legacy_replay()
         third = self.clients[self.plan["cells"][2]["origin"]]
         request = third.request
         errors = [
@@ -252,6 +259,7 @@ class RealAcceptanceTests(unittest.TestCase):
         self.assertEqual(self.state["known_cost_usd"], "0.40")
 
     def test_resume_polls_accepted_grade_and_recalculates_saved_subtotal(self):
+        self.enable_legacy_replay()
         third = self.clients[self.plan["cells"][2]["origin"]]
         request = third.request
         def lose_grade_read(method, path, *args):

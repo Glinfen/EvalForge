@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def prepare(output, lock_path=ROOT / "executor/codex.lock.json"):
     lock = json.loads(lock_path.read_text("utf-8"))
+    output = output / ("codex-" + lock["version"])
     output.mkdir(parents=True, exist_ok=True)
     package = output / "codex.tgz"
     if not package.exists():

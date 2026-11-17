@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"time"
 )
 
@@ -24,7 +25,7 @@ func (s *Store) ImportCatalog(ctx context.Context, c domain.CatalogRegistration)
 		result.Evaluators++
 	}
 	for _, d := range c.Datasets {
-		if _, err := s.SeedDatasetV2(ctx, d.Manifest, d.SourceSHA256); err != nil {
+		if _, err := s.seedRegisteredDataset(ctx, d); err != nil {
 			return result, err
 		}
 		result.Datasets++
@@ -91,12 +92,17 @@ func (s *Store) ImportCatalog(ctx context.Context, c domain.CatalogRegistration)
 	return result, nil
 }
 func (s *Store) seedEvaluator(ctx context.Context, e domain.EvaluatorRevision) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO evaluator_revisions(id,name,revision,code_sha256,image,config,requirements,metrics,timeout_ms,network,uses_model) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(name,revision) DO NOTHING`, e.ID, e.Name, e.Revision, e.CodeSHA256, e.Image, e.Config, e.Requirements, e.Metrics, e.TimeoutMS, e.Network, e.UsesModel)
+	// Concurrent imports of the same revision collide on both its UUID and
+	// its name/revision key. Resolve either conflict by checking the full row.
+	_, err := s.db.Exec(ctx, `INSERT INTO evaluator_revisions(id,name,revision,code_sha256,image,config,requirements,metrics,timeout_ms,network,uses_model) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`, e.ID, e.Name, e.Revision, e.CodeSHA256, e.Image, e.Config, e.Requirements, e.Metrics, e.TimeoutMS, e.Network, e.UsesModel)
 	if err != nil {
 		return err
 	}
 	var matches bool
 	err = s.db.QueryRow(ctx, `SELECT id=$3 AND code_sha256=$4 AND image=$5 AND config=$6::jsonb AND requirements=$7::jsonb AND metrics=$8::jsonb AND timeout_ms=$9 AND network=$10 AND uses_model=$11 FROM evaluator_revisions WHERE name=$1 AND revision=$2`, e.Name, e.Revision, e.ID, e.CodeSHA256, e.Image, e.Config, e.Requirements, e.Metrics, e.TimeoutMS, e.Network, e.UsesModel).Scan(&matches)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrConflict
+	}
 	if err != nil {
 		return err
 	}

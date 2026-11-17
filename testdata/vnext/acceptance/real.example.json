@@ -2,7 +2,7 @@
   "run_id": "example-four-cells",
   "max_attempts": 4,
   "concurrency": 1,
-  "hard_ms": 300000,
+  "hard_ms": 9000000,
   "stop_known_usd": "1.00",
   "stop_on_unknown_cost": true,
   "quota_owner": "none",
@@ -65,7 +65,7 @@
           "open-jarvis__OpenJarvis-465"
         ]
       },
-      "replay_evaluator_id": "00000000-0000-4000-8000-000000000030"
+      "replay_evaluator_id": null
     },
     {
       "agent": "patchloop",
@@ -85,7 +85,7 @@
           "open-jarvis__OpenJarvis-465"
         ]
       },
-      "replay_evaluator_id": "00000000-0000-4000-8000-000000000030"
+      "replay_evaluator_id": null
     }
   ]
 }

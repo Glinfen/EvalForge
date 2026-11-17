@@ -1,26 +1,20 @@
 {
-  "base_commit": "5270149ea59f5c9eb4be23e4ab3e037a7cab8b31",
-  "base_image": "swerebenchv2/open-jarvis__openjarvis-465@sha256:3e8fd01c862645859e7223feccb1d3847f6a3f1a0679f1b685822a36a4783b2d",
-  "instruction_sha256": "a67483f79ae0ea8ef26c337de264801830ed86671977e0257546f443003d8daf",
-  "repository": "https://github.com/open-jarvis/OpenJarvis",
-  "revision": "2026-11-08",
-  "schema_version": 1,
-  "selection": "One previously inspected development case, not an unbiased effectiveness sample",
-  "services": 1,
-  "source_kind": "real",
-  "steps": 1,
+  "schema_version": "patchloop.swerebench.v1",
   "suite_id": "swe-rebench-openjarvis-development",
-  "tasks": [
-    {
-      "id": "open-jarvis__OpenJarvis-465",
-      "path": "tasks/open-jarvis__OpenJarvis-465",
-      "template_sha256": "fea2e39a4ba3e344cb204172c44760487f0e9d6162f0054865b5c35344370dec"
+  "dataset": "ibragim-badertdinov/swe-rebench-07-2026",
+  "dataset_content_hash": "e2e357045bf03e4900d2506c36562f6eaff7acd37f63780600967ea3aecdcd79",
+  "instances": [{
+    "instance_id": "open-jarvis__OpenJarvis-465",
+    "split": "development",
+    "task_content_hash": "ad5dcbcb26246c881faca79e07bebcbaddf6bdb9326ff3c92232bd16595cc154",
+    "files": {
+      "environment/Dockerfile": "eec8366a53a407fe2a0d7d7b96345e4b86b52c1224835dd87608b486679c5fa5",
+      "instruction.md": "a67483f79ae0ea8ef26c337de264801830ed86671977e0257546f443003d8daf",
+      "solution/solve.sh": "fe3cdf515952fa359e4eefe70a6a565554ee06c227c7cb9b4cb61757bb259e75",
+      "task.toml": "77c1aa59c753aca1a858c0645bcb3bf7b4d56d3538e8c8eff3f3a24827dc3be4",
+      "tests/config.json": "cae2921426c0253d6069bba55c343ea2c639d36113b5deffbf0ca903c115a11e",
+      "tests/swan_log_parsers.py": "3bd13777a0e303178e76fc3a135e7ccd303b6496e59a973c4503fefd6a0dd114",
+      "tests/test.sh": "70bb1de287b03371fbb2e0e5480e328629cd406e9e40e0d7e6736d6c32b6c1a3"
     }
-  ],
-  "upstream_conversion": "Existing SWE-rebench Harbor conversion; verifier inputs retained byte-for-byte",
-  "upstream_verifier_sha256s": {
-    "config.json": "631fb16990a66b6755a579023cc6acbcf267d150dd11a9aef1c58a02ad1eb704",
-    "swan_log_parsers.py": "3bd13777a0e303178e76fc3a135e7ccd303b6496e59a973c4503fefd6a0dd114",
-    "test.sh": "70bb1de287b03371fbb2e0e5480e328629cd406e9e40e0d7e6736d6c32b6c1a3"
-  }
+  }]
 }

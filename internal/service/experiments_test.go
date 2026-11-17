@@ -56,8 +56,12 @@ func TestExperimentProtocolDefaultsPreserveLegacyRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := domain.CanonicalJSON(legacy)
-	if strings.Contains(string(raw), "protocol") {
-		t.Fatal("legacy idempotency payload changed")
+	want, _ := domain.CanonicalJSON(map[string]any{
+		"dataset_version_id": input.DatasetVersionID, "profile_ids": input.ProfileIDs, "case_ids": input.CaseIDs,
+		"name": "未命名评测", "purpose": "normal", "repeat_count": 1,
+	})
+	if string(raw) != string(want) {
+		t.Fatalf("legacy idempotency payload changed: %s", raw)
 	}
 	if experimentProtocol(legacy).Cohort != "autonomous" {
 		t.Fatal("missing legacy defaults")

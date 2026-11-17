@@ -9,12 +9,18 @@ from urllib.parse import urlsplit
 
 from acp_executor import HARBOR_VERSION
 from acp_executor.evidence import read_json
+from acp_executor.task_runtime import EVALUATION_ADAPTERS, MAIN_EVAL_ADAPTER
 
 PATCHLOOP_SOURCE = "9b0db124ab795541db358fa4427d2fee52f5dd0627afa26c3fdf41470d81fe75"
 CODEX_ADAPTER_SHA256 = "3697e51e7b44447e965c83c56dec9197ae1021ea7087f804ca9451d568fbafa5"
-CODEX_BINARY_SHA256 = "3e2584f3f3829a43a0495011a1cecb2facbe64a2403e2b682351fd9c2983f970"
+CODEX_SWE_REBENCH_ADAPTER = "acp-codex-swe-rebench-0.169.0-1"
+LEGACY_CODEX = ("0.157.1", "acp-codex-1")
+CODEX_BINARY_DIGESTS = {
+    "0.157.1": "3e2584f3f3829a43a0495011a1cecb2facbe64a2403e2b682351fd9c2983f970",
+    "0.169.0": "b452ca20f838a8855a88a41050ee4a694033fff4ea3ecdad5633e6e0e8d13f2b",
+}
 AGENTS = {
-    "codex": ("0.157.1", "acp-codex-1"),
+    "codex": ("0.169.0", CODEX_SWE_REBENCH_ADAPTER),
     "patchloop": ("0.1.0", "acp-patchloop-9b0db124ab79-1"),
 }
 
@@ -69,7 +75,15 @@ def binding_for(config, bindings):
 
 def registered_agent(kind, agent_version, adapter):
     return ((agent_version, adapter) == AGENTS.get(kind)
-            or (kind, agent_version, adapter) == ("patchloop", "0.1.0", "acp-patchloop-eval-1"))
+            or (kind == "codex" and (agent_version, adapter) == LEGACY_CODEX)
+            or (kind == "patchloop" and agent_version == "0.1.0" and adapter in EVALUATION_ADAPTERS))
+
+
+def require_evaluation_mode(config):
+    modes = {"codex": (CODEX_SWE_REBENCH_ADAPTER, "codex_exec"),
+             "patchloop": (MAIN_EVAL_ADAPTER, "sandboxed_benchmark_v1")}
+    if modes.get(config.agent_kind) != (config.versions.adapter, config.permission_mode):
+        raise ValueError("evaluation_mode_required: select a registered unattended evaluation adapter and mode")
 
 
 def validate_versions(run):
@@ -87,29 +101,68 @@ def validate_versions(run):
             raise ValueError("Harbor Codex adapter fingerprint changed")
 
 
+def task_policy(run, task_path, *, replay=False):
+    from acp_executor.native import IMAGE_CONTRACT, MARKER, dataset_verifier, settings
+    c = run.snapshot.config
+    policy = {"network": c.network and not replay, "agent_kind": c.agent_kind,
+              "agent_version": c.versions.agent, "patchloop_source": PATCHLOOP_SOURCE}
+    if (task_path / MARKER).exists():
+        native = settings(task_path)
+        if not replay and (not dataset_verifier(native) or native.get("image_contract") != IMAGE_CONTRACT):
+            raise ValueError("native_dataset_upgrade_required: prepare the original task with the current Harbor runtime")
+        if replay and native["verifier_mode"] != "separate":
+            raise ValueError("shared verifier has no independent replay")
+        if dataset_verifier(native):
+            if not c.network:
+                raise ValueError("this Harbor task declares public networking; select a network-enabled profile")
+            policy["network"] = True
+        policy["native"] = native
+        # The benchmark driver obtains permissions through its registered sandbox.
+        # Interactive PatchLoop still applies its normal approval policy.
+        recipe = {"case_id": run.snapshot.case.id, "workspace": native["workspace"],
+                  "allowed_changes": [], "forbidden_changes": []}
+        if dataset_verifier(native):
+            recipe["kind"] = "harbor-native"
+        else:
+            recipe["max_steps"] = 40
+    else:
+        recipe = read_json(task_path / "acp-task.json")
+        if recipe["workspace"] != "/workspace/repo":
+            raise ValueError("unregistered task workspace")
+    policy["workspace"] = recipe["workspace"]
+    return policy, recipe
+
+
 def configure_real(config, run, task_path, bindings=None):
     from harbor.models.trial.config import AgentConfig
     validate_versions(run)
     c = run.snapshot.config
+    require_evaluation_mode(c)
     binding = binding_for(c, bindings if bindings is not None else read_json(Path("/opt/acp/agent-bindings.json")))
-    recipe = read_json(task_path / "acp-task.json")
-    if recipe["workspace"] != "/workspace/repo":
-        raise ValueError("unregistered task workspace")
-    config.environment.kwargs["acp_policy"] = {
-        "network": c.network, "workspace": recipe["workspace"], "agent_kind": c.agent_kind,
-        "agent_version": c.versions.agent, "patchloop_source": PATCHLOOP_SOURCE,
-    }
+    config.environment.kwargs["acp_policy"], recipe = task_policy(run, task_path)
+    from acp_executor.native import HARBOR_REWARDS, required_wall_ms, scoring_config
+    direct = scoring_config(task_path)["reward_mapping"] == HARBOR_REWARDS
+    if direct:
+        from harbor.models.task.task import Task
+        if required_wall_ms(Task(task_path).config) > c.budget.hard_ms:
+            raise ValueError("native_deadline_short: worker deadline cannot accommodate the original Harbor task")
     common = dict(model_name=c.model, skip_model_parsing=True,
-                  override_timeout_sec=c.budget.agent_ms / 1000,
+                  override_timeout_sec=None if direct else c.budget.agent_ms / 1000,
                   model_api_key_name=c.credential_ref, base_url=binding["base_url"])
     if c.agent_kind == "codex":
         # Select Harbor's exact installed adapter, not a copy or a custom runtime.
         provider = {"name": "ACP frozen connection", "base_url": binding["base_url"],
                     "env_key": c.credential_ref, "wire_api": "responses"}
-        config.agent = AgentConfig(name="codex", **common, kwargs={
-            "version": c.versions.agent, "reasoning_effort": c.model_parameters.reasoning_effort or None,
-            "config": {"model_provider": "acp", "model_providers": {"acp": provider}},
-        })
+        native = {"model_provider": "acp", "model_providers": {"acp": provider}}
+        options = {"version": c.versions.agent, "reasoning_effort": c.model_parameters.reasoning_effort,
+                   "config": native}
+        if c.versions.adapter == CODEX_SWE_REBENCH_ADAPTER:
+            provider.update(request_max_retries=2, stream_max_retries=2,
+                            stream_idle_timeout_ms=900000, requires_openai_auth=False)
+            native.update(model=c.model, model_reasoning_effort=c.model_parameters.reasoning_effort,
+                          developer_instructions=Path(__file__).with_name("codex-swe-rebench.md").read_text("utf-8"))
+            options["web_search"] = "disabled"
+        config.agent = AgentConfig(name="codex", **common, kwargs=options)
     else:
         config.agent = AgentConfig(import_path="acp_executor.agents.patchloop:PatchLoop", **common,
             kwargs={"acp_config": c.model_dump(mode="json"), "acp_binding": binding,
@@ -120,14 +173,7 @@ def configure_real(config, run, task_path, bindings=None):
 def configure_replay(config, run, task_path):
     """Reuse only the registered verifier environment policy, without bindings."""
     validate_versions(run)
-    recipe = read_json(task_path / "acp-task.json")
-    if recipe["workspace"] != "/workspace/repo":
-        raise ValueError("unregistered task workspace")
-    c = run.snapshot.config
-    config.environment.kwargs["acp_policy"] = {
-        "network": False, "workspace": recipe["workspace"], "agent_kind": c.agent_kind,
-        "agent_version": c.versions.agent, "patchloop_source": PATCHLOOP_SOURCE,
-    }
+    config.environment.kwargs["acp_policy"], _ = task_policy(run, task_path, replay=True)
     return config
 
 

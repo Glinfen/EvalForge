@@ -3,9 +3,11 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +16,7 @@ from acp_executor.control import manifest
 from acp_executor.evidence import digest
 from acp_executor.grade import REPLAY_SCHEMA
 from acp_executor.identity import fixed_image
+from acp_executor.native import HARBOR_REWARDS, MARKER, dataset_verifier, scoring_config, settings
 
 EVALUATION_PROFILES = ROOT / "executor/evaluation-profiles.json"
 DEFAULT_BINDINGS = ROOT / "executor/deepseek-evaluation.toml"
@@ -94,6 +97,8 @@ timeout_sec = 60
 
 def materialize(template, images, output):
     definition = json.loads((template / "manifest.json").read_text("utf-8"))
+    if definition["schema_version"] == "patchloop.swerebench.v1":
+        return prepare_native_example(template, output, images=images)
     tasks = []
     for case in definition["tasks"]:
         if not case["id"] or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in case["id"]):
@@ -103,13 +108,16 @@ def materialize(template, images, output):
         source = template / case["path"]
         if digest(manifest(source)) != case["template_sha256"]:
             raise ValueError("task template fingerprint changed")
+        recipe = json.loads((source / "acp-task.json").read_bytes())
+        if recipe["kind"] == "swe-rebench":
+            raise ValueError("use the native Harbor dataset to prepare a new SWE-rebench revision")
         image = fixed_image(images[case["id"]])
         destination = output / "tasks" / case["id"]
         if destination.exists():
             raise ValueError("materialization output must be new")
         destination.mkdir(parents=True)
-        for name in ("acp-task.json", "instruction.md"):
-            shutil.copyfile(source / name, destination / name)
+        write(destination / "acp-task.json", json_bytes({**recipe, "reward_mapping": HARBOR_REWARDS, "pass_mapping": "binary_reward_v1"}))
+        shutil.copyfile(source / "instruction.md", destination / "instruction.md")
         shutil.copytree(source / "tests", destination / "tests")
         text = (source / "task.toml.in").read_text("utf-8")
         if text.count("@ENVIRONMENT_IMAGE@") != 1:
@@ -123,7 +131,7 @@ def materialize(template, images, output):
         files = manifest(destination)
         verifier_hash = digest({"files": manifest(destination / "tests"), "image": image,
             "runtime_sha256": hashlib.sha256((ROOT / "executor/acp_executor/task_runtime.py").read_bytes()).hexdigest(),
-            "reward_mapping": "binary_reward_v1", "replay_schema": REPLAY_SCHEMA})
+            "reward_mapping": HARBOR_REWARDS, "replay_schema": REPLAY_SCHEMA})
         tasks.append({"id": case["id"], "instruction": (destination / "instruction.md").read_text("utf-8").strip(),
             "baseline_sha256": digest(files), "environment_image": image,
             "verifier_revision": "harbor-task-verifier@" + verifier_hash, "task_path": "tasks/" + case["id"]})
@@ -134,67 +142,35 @@ def materialize(template, images, output):
     return result
 
 
+def prepare_native_example(template, output, *, images=None, builder=None):
+    from import_harbor_dataset import parser, publish
+    lock = template / "manifest.json"
+    suite_id = json.loads(lock.read_bytes())["suite_id"]
+    args = parser().parse_args(["--path", str(template / "tasks"), "--lock", str(lock),
+                                "--name", suite_id, "--output", str(output)])
+    return publish(args, builder, bindings=images, require_ready=True)
+
+
 def convert_real(upstream, output):
-    case_id = "open-jarvis__OpenJarvis-465"
-    base = "5270149ea59f5c9eb4be23e4ab3e037a7cab8b31"
-    base_image = "swerebenchv2/open-jarvis__openjarvis-465@sha256:3e8fd01c862645859e7223feccb1d3847f6a3f1a0679f1b685822a36a4783b2d"
-    expected = {
-        "test.sh": "70bb1de287b03371fbb2e0e5480e328629cd406e9e40e0d7e6736d6c32b6c1a3",
-        "config.json": "631fb16990a66b6755a579023cc6acbcf267d150dd11a9aef1c58a02ad1eb704",
-        "swan_log_parsers.py": "3bd13777a0e303178e76fc3a135e7ccd303b6496e59a973c4503fefd6a0dd114",
-    }
-    task = output / "tasks" / case_id
-    for name, sha in expected.items():
-        raw = (upstream / name).read_bytes()
-        if hashlib.sha256(raw).hexdigest() != sha:
-            raise ValueError("upstream verifier fingerprint changed")
-        write(task / "tests" / ("upstream-test.sh" if name == "test.sh" else name), raw)
-    instruction = (upstream / "instruction.md").read_bytes()
-    write(task / "instruction.md", instruction)
-    recipe = {"schema_version": 1, "kind": "swe-rebench", "case_id": case_id, "base_commit": base,
-        "workspace": "/workspace/repo", "allowed_changes": ["src/openjarvis/cli/agent_cmd.py"],
-        "forbidden_changes": ["tests/**", "pyproject.toml", "uv.lock"], "max_steps": 40, "verifier_timeout_sec": 120}
-    write(task / "acp-task.json", json_bytes(recipe))
-    write(task / "tests/definition.json", json_bytes(recipe))
-    write(task / "tests/test.sh", '#!/bin/sh\nset -eu\nexec /opt/acp/venv/bin/python /opt/acp/task_runtime.py verify-real /tests/definition.json\n')
-    write(task / "task.toml.in", '''schema_version = "1.4"
-artifacts = [{ source = "/workspace/repo", exclude = [".git", ".patchloop", ".pytest_cache", "__pycache__", ".venv"] }]
-[agent]
-timeout_sec = 600
-[environment]
-docker_image = "@ENVIRONMENT_IMAGE@"
-cpus = 1
-memory_mb = 2048
-[verifier]
-environment_mode = "separate"
-timeout_sec = 120
-''')
-    write(task / "environment/Dockerfile", f'''ARG AGENT_TOOLS_IMAGE
-FROM ${{AGENT_TOOLS_IMAGE}} AS tools
-FROM {base_image}
-USER root
-COPY --from=tools /usr/local/lib/libpython3.12.so* /usr/local/lib/
-COPY --from=tools /usr/local/lib/python3.12 /usr/local/lib/python3.12
-COPY --from=tools /usr/local/bin/python3.12 /usr/local/bin/python3.12
-COPY --from=tools /opt/acp /opt/acp
-RUN ldconfig && ln -sf /usr/local/bin/python3.12 /opt/acp/venv/bin/python && mkdir -p /workspace /opt/acp/real-baseline /logs /installed-agent && git -C /OpenJarvis rev-parse HEAD | grep -Fx {base} && git -C /OpenJarvis archive {base} | tar -x -C /opt/acp/real-baseline && git clone --no-hardlinks -q /OpenJarvis /workspace/repo && git -C /workspace/repo checkout -q {base} && chown -R 10001:10001 /workspace /logs /installed-agent && chmod -R a-w /opt/acp/real-baseline && chmod -R a+rX /OpenJarvis
-# Harbor uploads immutable tests as root. The upstream harness generates this
-# one helper at a fixed path; precreate only that output for the verifier UID.
-RUN mkdir -p /tests && touch /tests/parser.py && chown 10001:10001 /tests/parser.py && chmod 600 /tests/parser.py
-LABEL acp.patchloop_source="9b0db124ab795541db358fa4427d2fee52f5dd0627afa26c3fdf41470d81fe75" acp.codex_version="0.157.1"
-ENV PATH=/OpenJarvis/.venv/bin:/opt/acp/codex/bin:/opt/acp/codex/codex-path:/opt/acp/venv/bin:$PATH HOME=/tmp/acp-home PYTHONDONTWRITEBYTECODE=1 UV_OFFLINE=1 UV_NO_SYNC=1 UV_PROJECT_ENVIRONMENT=/OpenJarvis/.venv
-USER 10001:10001
-WORKDIR /workspace/repo
-ENTRYPOINT []
-CMD ["sleep", "infinity"]
-''')
-    document = {"schema_version": 1, "suite_id": "swe-rebench-openjarvis-development", "revision": "2026-11-08",
-        "source_kind": "real", "selection": "One previously inspected development case, not an unbiased effectiveness sample",
-        "upstream_conversion": "Existing SWE-rebench Harbor conversion; verifier inputs retained byte-for-byte",
-        "repository": "https://github.com/open-jarvis/OpenJarvis", "base_commit": base, "base_image": base_image,
-        "instruction_sha256": hashlib.sha256(instruction).hexdigest(), "upstream_verifier_sha256s": expected,
-        "services": 1, "steps": 1, "tasks": [{"id": case_id, "path": "tasks/" + case_id, "template_sha256": digest(manifest(task))}]}
-    write(output / "manifest.json", json_bytes(document))
+    """Copy the locked example from a complete upstream Harbor task."""
+    lock = ROOT / "datasets/real-subset/manifest.json"
+    document = json.loads(lock.read_bytes())
+    case = document["instances"][0]
+    if {item["path"]: item["sha256"] for item in manifest(upstream)} != case["files"]:
+        raise ValueError("expected the complete Harbor task matching the example lock")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp) / "suite"
+        target = stage / "tasks" / case["instance_id"]
+        shutil.copytree(upstream, target)
+        if {item["path"]: item["sha256"] for item in manifest(target)} != case["files"]:
+            raise ValueError("upstream task changed while copying")
+        shutil.copyfile(lock, stage / "manifest.json")
+        if output.exists():
+            if manifest(stage) != manifest(output):
+                raise ValueError("destination already contains a different task")
+        else:
+            stage.rename(output)
     return document
 
 
@@ -214,34 +190,81 @@ def install(prepared, data_root):
             raise ValueError("existing task content differs")
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(source, target)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / "tasks"
+            shutil.copytree(source, staged)
+            if manifest(staged) != entries:
+                raise ValueError("inputs changed during installation")
+            try:
+                staged.rename(target)
+            except OSError:
+                if not target.is_dir() or manifest(target) != entries:
+                    raise
     return dataset
 
 
 def evaluation_profiles(executor_image, bindings, template):
     """Bind the main evaluation settings to the exact image and its reviewed connection."""
     from acp_executor import HARBOR_VERSION
-    from acp_executor.catalog import AGENTS, binding_for, registered_agent
+    from acp_executor.catalog import AGENTS, LEGACY_CODEX, binding_for, registered_agent, require_evaluation_mode
     from acp_executor.protocol import Profile
 
     shared = template["config"]
     connection = bindings["providers"][shared["provider"]]
     profiles = []
     for kind, adapter in template["agents"].items():
-        agent = AGENTS[kind][0]
+        agent = LEGACY_CODEX[0] if kind == "codex" and adapter == LEGACY_CODEX[1] else AGENTS[kind][0]
         if not registered_agent(kind, agent, adapter):
             raise ValueError(f"unregistered evaluation adapter: {kind}/{adapter}")
-        config = {**shared, "agent_kind": kind, "executor_image": fixed_image(executor_image),
+        config = {**shared, "agent_kind": kind, "permission_mode": template.get("evaluation_modes", {}).get(kind, ""),
+                  "executor_image": fixed_image(executor_image),
                   "versions": {"harbor": HARBOR_VERSION, "agent": agent, "adapter": adapter},
                   "credential_ref": connection["credential_env"]}
-        binding_for(Profile.model_validate(config), bindings)
+        profile = Profile.model_validate(config)
+        require_evaluation_mode(profile)
+        binding_for(profile, bindings)
         profiles.append({"name": f"{shared['provider']}-{kind}-eval", "revision": digest(config)[:16],
                          "config": config})
     return profiles
 
 
+def dataset_evaluators(folder, dataset):
+    from acp_executor.regrade import replay_identity
+    native = {m["id"]: m for m in dataset["manifest"].get("harbor", {}).get("members", [])}
+    evaluators = []
+    for case in dataset["manifest"]["tasks"]:
+        member = native.get(case["id"])
+        task = folder / case["task_path"]
+        native_settings = settings(task) if member is not None and (task / MARKER).is_file() else None
+        direct = dataset_verifier(native_settings)
+        timeout_ms = 180000
+        if direct:
+            from harbor.models.task.task import Task
+            # The worker deadline also covers preparing and collecting the verifier.
+            original = Task(task).config
+            seconds = original.verifier.timeout_sec
+            if member["replay"]:
+                seconds += original.environment.build_timeout_sec
+            timeout_ms = math.ceil(seconds * 1000) + 90000
+        config = {"mode": "initial_only", **scoring_config(task),
+                  "source_sha256": dataset["source_sha256"], "task_path": case["task_path"],
+                  "baseline_sha256": case["baseline_sha256"]}
+        if direct and native_settings.get("image_contract"):
+            config["image_contract"] = native_settings["image_contract"]
+        if member is None or member["replay"]:
+            config.update(mode="verifier_replay", replay_identity_sha256=replay_identity(folder / case["task_path"]))
+        name, revision = case["verifier_revision"].split("@")
+        evaluators.append({"id": str(uuid.uuid5(uuid.NAMESPACE_URL, name + "@" + revision)),
+            "name": name, "revision": revision, "code_sha256": revision, "image": case["environment_image"],
+            "config": config, "requirements": {}, "metrics": ["task.pass"], "timeout_ms": timeout_ms,
+            "network": direct, "uses_model": False})
+    return evaluators
+
+
 def catalog(prepared, profiles, proof, output):
     """Produce reviewable seed input. No-model checks cannot mark real verified."""
+    from acp_executor.catalog import registered_agent, require_evaluation_mode
+    from acp_executor.protocol import Profile, canonical_json
     proof_bytes = proof.read_bytes()
     evidence = json.loads(proof_bytes)
     if evidence.get("real_model") is not False or evidence.get("state") != "passed":
@@ -251,29 +274,27 @@ def catalog(prepared, profiles, proof, output):
         dataset = json.loads((folder / "dataset.json").read_text("utf-8"))
         if digest(manifest(folder / "tasks")) != dataset["source_sha256"]:
             raise ValueError("prepared task changed")
-        datasets.append(dataset)
+        from acp_executor.native import IMAGE_CONTRACT
         for case in dataset["manifest"]["tasks"]:
-            from acp_executor.regrade import replay_identity
-            name, revision = case["verifier_revision"].split("@")
-            evaluators.append({"id": str(uuid.uuid5(uuid.NAMESPACE_URL, name + "@" + revision)),
-                "name": name, "revision": revision, "code_sha256": revision, "image": case["environment_image"],
-                "config": {"mode":"verifier_replay", "reward_mapping":"binary_reward_v1",
-                    "source_sha256":dataset["source_sha256"], "replay_identity_sha256":replay_identity(folder / case["task_path"]),
-                    "task_path": case["task_path"], "baseline_sha256": case["baseline_sha256"]},
-                "requirements": {}, "metrics": ["task.pass"], "timeout_ms": 180000,
-                "network": False, "uses_model": False})
+            marker = folder / case["task_path"] / MARKER
+            if marker.is_file():
+                native = settings(marker.parent)
+                if not dataset_verifier(native) or native.get("image_contract") != IMAGE_CONTRACT:
+                    raise ValueError("native_dataset_upgrade_required: reimport the original Harbor task")
+        datasets.append(dataset)
+        evaluators.extend(dataset_evaluators(folder, dataset))
     registrations = []
     for profile in profiles:
         if set(profile) != {"name", "revision", "config"}:
             raise ValueError("reviewed profile must only contain name, revision, config")
         config = profile["config"]
-        from acp_executor.catalog import registered_agent
+        require_evaluation_mode(Profile.model_validate(config))
         if (not registered_agent(config["agent_kind"], config["versions"]["agent"], config["versions"]["adapter"])
                 or config["versions"]["harbor"] != "0.25.0" or not config["model_parameters"]["reasoning_effort"]):
             raise ValueError("unregistered adapter or effort")
         registrations.append({**profile, "source_kind": "real", "enabled": True,
             "preparation": {"state": "prepared", "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                "evidence": {"dataset_manifest_sha256s": [digest(d["manifest"]) for d in datasets],
+                "evidence": {"dataset_manifest_sha256s": [hashlib.sha256(canonical_json(d["manifest"])).hexdigest() for d in datasets],
                 "versions": config["versions"], "source": "administrator", "proof_sha256": hashlib.sha256(proof_bytes).hexdigest(),
                 "acceptance_manifest_sha256": "", "connectivity": "unknown", "unattended": False,
                 "budgets": {"time": "enforced", "tokens": "unsupported", "cost": "estimated" if config["agent_kind"] == "patchloop" else "unsupported"}}}})
@@ -293,7 +314,7 @@ if __name__ == "__main__":
     bind.add_argument("--images", type=Path, required=True)
     bind.add_argument("--output", type=Path, required=True)
     real = sub.add_parser("convert-real")
-    real.add_argument("--upstream", type=Path, required=True)
+    real.add_argument("--upstream", type=Path, required=True, help="complete locked Harbor task directory containing task.toml")
     real.add_argument("--output", type=Path, required=True)
     publish = sub.add_parser("install")
     publish.add_argument("--prepared", type=Path, required=True)
@@ -325,4 +346,4 @@ if __name__ == "__main__":
         sys.exit(0)
     else:
         result = materialize(args.template, json.loads(args.images.read_text()), args.output)
-    print(json.dumps({"cases": len(result.get("tasks", result.get("manifest", {}).get("tasks", [])))}))
+    print(json.dumps({"cases": len(result.get("instances", result.get("tasks", result.get("manifest", {}).get("tasks", []))))}))

@@ -20,9 +20,13 @@ import (
 
 type ExperimentInput struct {
 	PreflightInput
-	Protocol    *evaluation.Protocol `json:"protocol,omitempty"`
-	Name        string               `json:"name,omitempty" maxLength:"120"`
-	RepeatCount int                  `json:"repeat_count,omitempty" default:"1" minimum:"1" maximum:"1"`
+	Protocol *evaluation.Protocol `json:"protocol,omitempty"`
+	Name     string               `json:"name,omitempty" maxLength:"120"`
+}
+type ExperimentPlan struct {
+	ExperimentInput
+	Dataset      *domain.DatasetSelection `json:"dataset,omitempty"`
+	RepeatPolicy *domain.RepeatPolicy     `json:"repeat_policy,omitempty"`
 }
 type ExperimentCreated struct {
 	ExperimentID string `json:"experiment_id" format:"uuid"`
@@ -79,9 +83,6 @@ func normalizeExperiment(in ExperimentInput) (ExperimentInput, error) {
 	if in.RepeatCount == 0 {
 		in.RepeatCount = 1
 	}
-	if in.RepeatCount != 1 {
-		return in, problem(422, "invalid_input", "repeat_count must be 1")
-	}
 	if in.Purpose == "" {
 		in.Purpose = "normal"
 	}
@@ -90,6 +91,9 @@ func normalizeExperiment(in ExperimentInput) (ExperimentInput, error) {
 	}
 	if len(in.ProfileIDs) < 1 || len(in.ProfileIDs) > 2 || len(in.CaseIDs) < 1 || len(in.CaseIDs) > 50 {
 		return in, problem(422, "selection_limit", checkMessages["selection_limit"])
+	}
+	if _, code := in.plannedSamples(); code != "" {
+		return in, problem(422, code, checkMessages[code])
 	}
 	in.ProfileIDs = append([]string{}, in.ProfileIDs...)
 	in.CaseIDs = append([]string{}, in.CaseIDs...)
@@ -163,48 +167,64 @@ func (s *Service) CreateExperiment(ctx context.Context, key string, input Experi
 		}
 		evaluators := EvaluationPlan{Protocol: experimentProtocol(input), SchemaVersion: domain.ProtocolV2, Evaluators: []domain.PlannedEvaluator{}}
 		byCase := map[string]string{}
+		var dataset domain.DatasetV2
+		for _, d := range data.datasets {
+			if d.ID == input.DatasetVersionID {
+				dataset = d
+				break
+			}
+		}
+		selected := domain.DatasetSelection{
+			ID: dataset.ID, Name: dataset.Manifest.SuiteID, Revision: dataset.Manifest.Revision,
+			Role: dataset.Role, ManifestSHA256: dataset.ManifestSHA256, ParentID: dataset.ParentID,
+		}
 		for _, caseID := range input.CaseIDs {
-			for _, d := range data.datasets {
-				if d.ID != input.DatasetVersionID {
+			if member, ok := dataset.Members[caseID]; ok {
+				selected.Members = append(selected.Members, member)
+			}
+			for _, item := range dataset.Manifest.Tasks {
+				if item.ID != caseID {
 					continue
 				}
-				for _, item := range d.Manifest.Tasks {
-					if item.ID != caseID {
-						continue
-					}
-					for _, e := range data.evaluators {
-						if e.Name+"@"+e.Revision == item.VerifierRevision {
-							evaluators.Evaluators = append(evaluators.Evaluators, domain.PlannedEvaluator{CaseID: caseID, ID: e.ID, Revision: e.Name + "@" + e.Revision, CodeSHA256: e.CodeSHA256})
-							byCase[caseID] = e.ID
-						}
+				for _, e := range data.evaluators {
+					if e.Name+"@"+e.Revision == item.VerifierRevision {
+						evaluators.Evaluators = append(evaluators.Evaluators, domain.PlannedEvaluator{CaseID: caseID, ID: e.ID, Revision: e.Name + "@" + e.Revision, CodeSHA256: e.CodeSHA256})
+						byCase[caseID] = e.ID
 					}
 				}
 			}
 		}
-		plan, _ := domain.CanonicalJSON(input)
+		plan, err := domain.CanonicalJSON(ExperimentPlan{ExperimentInput: input, Dataset: &selected, RepeatPolicy: repeatPolicy(input.RepeatCount)})
+		if err != nil {
+			return ExperimentCreated{}, err
+		}
 		evaluation, _ := domain.CanonicalJSON(evaluators)
 		e := domain.Experiment{ID: uuid.NewString(), Name: input.Name, Purpose: input.Purpose, AcceptanceManifestSHA256: input.AcceptanceManifestSHA256, DatasetVersionID: input.DatasetVersionID, ProfileIDs: input.ProfileIDs, EvaluationProtocol: evaluation, SourceKind: sourceKind, Plan: plan}
 		if err = st.InsertExperiment(ctx, e); err != nil {
 			return ExperimentCreated{}, err
 		}
-		for _, caseID := range input.CaseIDs {
-			for _, profileID := range input.ProfileIDs {
-				task, err := st.CreateTaskV2(ctx, input.DatasetVersionID, caseID, profileID)
-				if err != nil {
-					return ExperimentCreated{}, err
-				}
-				if err = st.InsertSample(ctx, e.ID, task); err != nil {
-					return ExperimentCreated{}, err
-				}
-				if _, err = s.enqueueV2(ctx, tx, task, byCase[caseID]); err != nil {
-					return ExperimentCreated{}, err
+		for repeat := 1; repeat <= input.RepeatCount; repeat++ {
+			for _, caseID := range input.CaseIDs {
+				for offset := range input.ProfileIDs {
+					profileID := input.ProfileIDs[(repeat-1+offset)%len(input.ProfileIDs)]
+					task, err := st.CreateTaskV2(ctx, input.DatasetVersionID, caseID, profileID)
+					if err != nil {
+						return ExperimentCreated{}, err
+					}
+					if err = st.InsertSample(ctx, e.ID, task, repeat); err != nil {
+						return ExperimentCreated{}, err
+					}
+					if _, err = s.enqueueV2(ctx, tx, task, byCase[caseID]); err != nil {
+						return ExperimentCreated{}, err
+					}
 				}
 			}
 		}
 		if err = st.SealExperiment(ctx, e.ID); err != nil {
 			return ExperimentCreated{}, err
 		}
-		return ExperimentCreated{ExperimentID: e.ID, URL: "/api/v2/experiments/" + e.ID, SourceKind: e.SourceKind, Purpose: e.Purpose, Total: len(input.CaseIDs) * len(input.ProfileIDs)}, nil
+		total, _ := input.plannedSamples()
+		return ExperimentCreated{ExperimentID: e.ID, URL: "/api/v2/experiments/" + e.ID, SourceKind: e.SourceKind, Purpose: e.Purpose, Total: total}, nil
 	})
 }
 func (s *Service) enqueueV2(ctx context.Context, tx pgx.Tx, t domain.Task, evaluatorID string) (SampleCreated, error) {
@@ -213,6 +233,9 @@ func (s *Service) enqueueV2(ctx context.Context, tx pgx.Tx, t domain.Task, evalu
 		return SampleCreated{}, err
 	}
 	snap, ok := parsed.(domain.SnapshotV2)
+	if ok && snap.SourceKind == "real" && !domain.EvaluationModeConfigured(snap.Config) {
+		return SampleCreated{}, problem(422, "evaluation_mode_required", checkMessages["evaluation_mode_required"])
+	}
 	raw, hashErr := domain.CanonicalJSON(t.InputSnapshot)
 	if !ok || t.ProtocolMajor != 2 || hashErr != nil || domain.SHA256(raw) != t.InputSHA256 || !(snap.SourceKind == "fake" || snap.SourceKind == "real" && domain.RegisteredAgent(snap.Config)) {
 		return SampleCreated{}, problem(422, "executor_unavailable", "invalid or unsupported v2 execution")

@@ -176,6 +176,10 @@ func loadAcceptance(path string) (*domain.AcceptancePlan, string, error) {
 	if domain.DecodeStrict(raw, &plan) != nil || plan.SchemaVersion != domain.ProtocolV2 || !domain.ValidID(plan.DatasetVersionID) || !domain.SHA256Pattern.MatchString(plan.ManifestSHA256) || len(plan.Profiles) < 1 || len(plan.Profiles) > 2 || len(plan.CaseIDs) < 1 || len(plan.CaseIDs) > 50 {
 		return nil, "", failure
 	}
+	repeats := plan.PlannedRepeats()
+	if !domain.ValidRepeatCount(repeats) || repeats*len(plan.CaseIDs)*len(plan.Profiles) > domain.MaxExperimentSamples {
+		return nil, "", failure
+	}
 	seen := map[string]bool{}
 	for _, p := range plan.Profiles {
 		if !domain.ValidID(p.ID) || !domain.SHA256Pattern.MatchString(p.ConfigSHA256) || seen[p.ID] {

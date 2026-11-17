@@ -7,11 +7,22 @@ import (
 )
 
 type CatalogDataset struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Revision       string   `json:"revision"`
-	ManifestSHA256 string   `json:"manifest_sha256"`
-	CaseIDs        []string `json:"case_ids"`
+	Harbor           *domain.HarborInventory `json:"harbor,omitempty"`
+	Role             string                  `json:"dataset_role"`
+	RegressionNumber int                     `json:"regression_number,omitempty"`
+	Cases            []CatalogCase           `json:"cases"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Revision         string                  `json:"revision"`
+	ManifestSHA256   string                  `json:"manifest_sha256"`
+	CaseIDs          []string                `json:"case_ids"`
+}
+type CatalogCase struct {
+	ID               string `json:"id"`
+	Instruction      string `json:"instruction"`
+	EnvironmentImage string `json:"environment_image"`
+	VerifierRevision string `json:"verifier_revision"`
+	BaselineSHA256   string `json:"baseline_sha256"`
 }
 type CatalogProfile struct {
 	ID                   string                   `json:"id"`
@@ -67,9 +78,11 @@ func (s *Service) catalogView(data catalogState, now time.Time) CatalogView {
 		view.DeploymentPurpose = "acceptance"
 	}
 	for _, d := range data.datasets {
-		item := CatalogDataset{ID: d.ID, Name: d.Manifest.SuiteID, Revision: d.Manifest.Revision, ManifestSHA256: d.ManifestSHA256, CaseIDs: []string{}}
+		item := CatalogDataset{ID: d.ID, Name: d.Manifest.SuiteID, Revision: d.Manifest.Revision, ManifestSHA256: d.ManifestSHA256, CaseIDs: []string{}, Cases: []CatalogCase{}}
+		item.Role, item.RegressionNumber, item.Harbor = d.Role, d.RegressionNumber, d.Manifest.Harbor
 		for _, c := range d.Manifest.Tasks {
 			item.CaseIDs = append(item.CaseIDs, c.ID)
+			item.Cases = append(item.Cases, CatalogCase{c.ID, domain.RedactBadCaseText(c.Instruction), c.EnvironmentImage, c.VerifierRevision, c.BaselineSHA256})
 		}
 		view.Datasets = append(view.Datasets, item)
 	}

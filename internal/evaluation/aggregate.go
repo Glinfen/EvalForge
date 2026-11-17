@@ -307,7 +307,11 @@ func BuildReport(id string, provisional bool, m AssessmentManifest) (AssessmentR
 				ops = append(ops, o)
 			}
 		}
-		r.Summaries[p] = Summarize(byProfile[p], ops, m.Protocol)
+		summary := Summarize(byProfile[p], ops, m.Protocol)
+		if m.RepeatCount > 1 {
+			summary.Repeats = summarizeRepeats(byProfile[p], m.Protocol, m.RepeatCount)
+		}
+		r.Summaries[p] = summary
 	}
 	if len(m.ProfileIDs) == 2 {
 		c := compare(m, byProfile, r.Summaries)
@@ -316,29 +320,139 @@ func BuildReport(id string, provisional bool, m AssessmentManifest) (AssessmentR
 	return r, nil
 }
 
-func pairKey(i AssessmentItem) string {
-	raw, _ := json.Marshal([]any{i.CaseRevision, i.RepeatIndex})
-	return string(raw)
+func summarizeRepeats(items []AssessmentItem, protocol Protocol, planned int) *RepeatSummary {
+	byCase := map[string][]AssessmentItem{}
+	for _, item := range items {
+		byCase[item.CaseRevision] = append(byCase[item.CaseRevision], item)
+	}
+	s := &RepeatSummary{Cases: []CaseRepeats{}, Classifications: map[string]int{"all_pass": 0, "all_fail": 0, "mixed": 0, "incomplete": 0}}
+	for _, group := range byCase {
+		s.Cases = append(s.Cases, reduceCaseRepeats(group, protocol, planned))
+	}
+	sort.Slice(s.Cases, func(i, j int) bool {
+		if s.Cases[i].CaseID != s.Cases[j].CaseID {
+			return s.Cases[i].CaseID < s.Cases[j].CaseID
+		}
+		return s.Cases[i].CaseRevision < s.Cases[j].CaseRevision
+	})
+	var passed, valid, total int
+	var sum float64
+	pending := false
+	for _, c := range s.Cases {
+		s.Classifications[c.Classification]++
+		passed += c.PassCount
+		valid += c.ValidRepeats
+		total += c.PlannedRepeats
+		pending = pending || c.ValidPassRate.Provisional
+		if c.ValidPassRate.Value != nil {
+			sum += *c.ValidPassRate.Value
+			s.ValidCases++
+		}
+	}
+	s.RunPassRate = rate(passed, valid, pending)
+	s.Coverage = rate(valid, total, pending)
+	if s.ValidCases > 0 {
+		s.CaseMeanPassRate = ptr(sum / float64(s.ValidCases))
+	}
+	return s
 }
+
+func reduceCaseRepeats(items []AssessmentItem, protocol Protocol, planned int) CaseRepeats {
+	c := CaseRepeats{CaseID: items[0].CaseID, CaseRevision: items[0].CaseRevision, PlannedRepeats: planned}
+	var independent []AssessmentItem
+	pending := false
+	for _, item := range items {
+		// An assisted result or a hand-selected retry is still part of the
+		// assessment, but cannot replace the original independent draw.
+		if len(item.Interventions) > 0 || item.Ordinal != 1 {
+			continue
+		}
+		independent = append(independent, item)
+		bucket, _ := Bucket(item, protocol)
+		if bucket == "pending" {
+			pending = true
+			continue
+		}
+		if item.Metric("task.pass").State != domain.Succeeded {
+			continue
+		}
+		switch bucket {
+		case "passed":
+			c.PassCount++
+		case "failed":
+			c.FailCount++
+		}
+	}
+	c.ValidRepeats = c.PassCount + c.FailCount
+	c.ValidPassRate = rate(c.PassCount, c.ValidRepeats, pending)
+	switch {
+	case c.ValidRepeats != planned:
+		c.Classification = "incomplete"
+	case c.PassCount == planned:
+		c.Classification = "all_pass"
+	case c.FailCount == planned:
+		c.Classification = "all_fail"
+	default:
+		c.Classification = "mixed"
+	}
+	c.LatencyMS = repeatRange(independent, "latency.end_to_end_ms")
+	c.CostUSD = repeatRange(independent, "cost.known_usd")
+	return c
+}
+
+func repeatRange(items []AssessmentItem, metric string) RepeatRange {
+	var lo, hi *big.Rat
+	var r RepeatRange
+	for _, item := range items {
+		value, reason := comparableValue(item, metric)
+		if reason != "" {
+			continue
+		}
+		r.NValid++
+		if lo == nil || value.Cmp(lo) < 0 {
+			lo = value
+		}
+		if hi == nil || value.Cmp(hi) > 0 {
+			hi = value
+		}
+	}
+	if r.NValid > 0 {
+		r.Min, r.Max = ptr(exact(lo)), ptr(exact(hi))
+	}
+	return r
+}
+
+type pairKey struct {
+	caseRevision string
+	repeatIndex  int
+}
+
 func compare(m AssessmentManifest, groups map[string][]AssessmentItem, summaries map[string]Summary) Comparison {
 	bID, cID := m.ProfileIDs[0], m.ProfileIDs[1]
 	c := Comparison{BaselineProfileID: bID, CandidateProfileID: cID, Compatible: true, Reasons: []string{}, Variables: m.Protocol.ComparisonVariables, Transitions: map[string]int{"pass_to_fail": 0, "fail_to_pass": 0, "pass_to_pass": 0, "fail_to_fail": 0, "unpaired": 0}, Pairs: []Pair{}, Deltas: map[string]PairedDelta{}}
-	left, right := map[string]AssessmentItem{}, map[string]AssessmentItem{}
-	keys := map[string]bool{}
+	left, right := map[pairKey]AssessmentItem{}, map[pairKey]AssessmentItem{}
+	keys := map[pairKey]bool{}
 	reasons := map[string]bool{}
 	for _, i := range groups[bID] {
-		left[pairKey(i)] = i
-		keys[pairKey(i)] = true
+		key := pairKey{i.CaseRevision, i.RepeatIndex}
+		left[key] = i
+		keys[key] = true
 	}
 	for _, i := range groups[cID] {
-		right[pairKey(i)] = i
-		keys[pairKey(i)] = true
+		key := pairKey{i.CaseRevision, i.RepeatIndex}
+		right[key] = i
+		keys[key] = true
 	}
-	ordered := []string{}
+	ordered := make([]pairKey, 0, len(keys))
 	for key := range keys {
 		ordered = append(ordered, key)
 	}
-	sort.Strings(ordered)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].caseRevision != ordered[j].caseRevision {
+			return ordered[i].caseRevision < ordered[j].caseRevision
+		}
+		return ordered[i].repeatIndex < ordered[j].repeatIndex
+	})
 	variables := map[string]bool{}
 	for _, v := range m.Protocol.ComparisonVariables {
 		variables[v] = true
@@ -461,7 +575,7 @@ func comparableValue(i AssessmentItem, metric string) (*big.Rat, string) {
 	}
 	return r, ""
 }
-func pairedDelta(keys []string, left, right map[string]AssessmentItem, metric string, compatible bool) PairedDelta {
+func pairedDelta(keys []pairKey, left, right map[pairKey]AssessmentItem, metric string, compatible bool) PairedDelta {
 	d := PairedDelta{NTotal: len(keys), Unpaired: map[string]int{}}
 	b, a := new(big.Rat), new(big.Rat)
 	for _, key := range keys {

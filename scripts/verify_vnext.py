@@ -24,7 +24,16 @@ CASES = {
         "migration_seed": (["./cmd/seed", "./internal/store"], "TestSeedCatalogMode|TestSeedImageRevisionAndIndependentImport|TestVNextMigratePopulatedV1"),
         "evidence_metrics": (["./internal/trace", "./internal/service"], "TestTraceAtomicReplayGapsAndConcurrentCursors|TestGradeInitialAtomicPublication|TestGradeWorkerSharesCapacityPublishesOnceAndKeepsHistory|TestMetricsPublishedFactsSurviveReplay"),
         "experiment_atomicity": (["./internal/api"], "TestHTTPExperimentAtomicityAndReplay"),
+        "experiment_repeats": (
+            ["./internal/api", "./internal/evaluation", "./internal/service", "./internal/store"],
+            "TestHTTPExperimentIndependentRepeats|TestAssessmentIndependentRepeats|TestRepeatMetricRangesUseMeasuredRuns|"
+            "TestComparisonPairsIndependentRepeatIndices|TestRepeatPreflightBudgetAndSampleLimit|TestRepeatMigrationPreservesSingleRunAssessment",
+        ),
         "recovered_metrics": (["./internal/service"], "TestMetricsRestoreCleanupOccupancy"),
+        "reviewed_regression_reports": (
+            ["./internal/api", "./internal/service"],
+            "TestHTTPReviewedRegressionVersionsAndReport|TestHTTPAssessmentComparisonAndFrozenProtocol|TestAssessmentPartialFreezeMetricSelectionAndConcurrentReplay",
+        ),
     },
     "lifecycle": {
         "worker_evidence": (["./internal/service"], "TestWorkerEntryPublishesV2Evidence"),
@@ -32,6 +41,7 @@ CASES = {
         "shared_admission": (["./internal/service"], "TestHarborAdmissionIncludesLegacyResources"),
     },
     "browser": {
+        "reviewed_regression": "reviewed regression",
         "create_compare_regrade": "real HTTP|comparison displays|fixed evidence",
         "recovery": "ambiguous create|event reconnect|cancel waits",
     },

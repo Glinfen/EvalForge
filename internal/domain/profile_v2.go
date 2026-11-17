@@ -5,8 +5,8 @@ import "fmt"
 // Administrator ceilings are shared by profile validation and River timing.
 const (
 	MaxAgentMS     int64 = 20 * 60 * 1000
-	MaxVerifierMS  int64 = 5 * 60 * 1000
-	MaxHardMS      int64 = 30 * 60 * 1000
+	MaxVerifierMS  int64 = 60 * 60 * 1000
+	MaxHardMS      int64 = 3 * 60 * 60 * 1000
 	CleanupGraceMS int64 = 90 * 1000
 )
 
@@ -78,7 +78,9 @@ func (c ProfileConfigV2) Validate(kind string) error {
 	if b.Mode != "artifact_verification" || b.AgentMS <= 0 || b.VerifierMS <= 0 || b.HardMS <= b.AgentMS || b.HardMS-b.AgentMS <= b.VerifierMS || !DecimalPattern.MatchString(b.MaxCostUSD) {
 		return fmt.Errorf("invalid v2 budget")
 	}
-	if c.PermissionMode != "autonomous" {
+	// Older frozen configurations remain valid input to historical grading.
+	legacyBenchmark := c.AgentKind == "patchloop" && c.Versions.Agent == "0.1.0" && c.Versions.Adapter == "acp-patchloop-eval-a8ccc0667471-2" && c.PermissionMode == "sandboxed_benchmark_v1"
+	if c.PermissionMode != "autonomous" && !(kind == "real" && (EvaluationModeConfigured(c) || legacyBenchmark)) {
 		return fmt.Errorf("unsupported permission mode")
 	}
 	if kind == "fake" {

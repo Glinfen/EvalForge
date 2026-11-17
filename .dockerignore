@@ -17,9 +17,10 @@
 !web/src/**
 !executor/agent-bindings.example.json
 !executor/deepseek-evaluation.toml
-!build/agent-tools/runtime/**
+!build/agent-tools/codex-*/runtime/**
 !build/agent-tools/patchloop-eval/*.py
 !build/agent-tools/patchloop-eval/*.whl
+!build/agent-tools/patchloop-eval/patchloop-runtime.tar
 !executor/patchloop-eval.lock.json
 !build/agent-bindings.json
 !build/*/agent-bindings.json

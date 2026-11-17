@@ -1,9 +1,12 @@
 {
-  "adapter": "acp-patchloop-eval-1",
+  "adapter": "acp-patchloop-eval-a8ccc0667471-3",
+  "upstream_commit": "a8ccc0667471624a7787b82e26615d6b8e05a360",
+  "runtime": "patchloop-runtime.tar",
+  "runtime_sha256": "51c769a51a51fa8b2e6fbf76e999d06980ecbf75cdcf128abd42fde52b94a267",
   "benchmarks": {
     "harbor_protocol.py": "18a468b695a210663f678a786f1fb628647416a4c34725cd8a62f70752cab833",
     "harbor_worker.py": "c25061dbf77b5a755ba23b1f88d2acd3879241e32904f9a3a1d7d32ed4442647",
-    "run_swebench.py": "b1c2c05256a134337259eaa7c4a95491f4c13ebb1007f36cc7a7bab86b5ee8aa"
+    "run_swebench.py": "7bd4daba53638847c1dcd96660107764562c2e31d43cfd9e5ae05351eab52db4"
   },
   "wheel": "landlockpy-0.2.1-py3-none-any.whl",
   "wheel_sha256": "ec25c9975a6e8a1803f021394cc21debe6c37e1daaa9a790af9cec7c452cc454",

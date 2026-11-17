@@ -71,6 +71,25 @@ func TestHTTPAssessmentComparisonAndFrozenProtocol(t *testing.T) {
 			if !want && (c.PlannedDeltaPP != nil || len(c.Reasons) == 0) {
 				t.Fatal("incompatible comparison", c)
 			}
+			export := request(e.http, "GET", "/api/v2/assessments/"+created.ID+"/report?format=json", "", "Bearer "+testToken, "", false)
+			var doc evaluation.FixedReport
+			if export.Code != 200 || json.Unmarshal(export.Body.Bytes(), &doc) != nil || doc.Comparison == nil || doc.Comparison.Compatible != want || len(doc.Configurations) != 2 {
+				t.Fatalf("fixed comparison: %d %s", export.Code, export.Body.String())
+			}
+			switch name {
+			case "compatible":
+				if len(doc.Differences) != 0 {
+					t.Fatal(doc.Differences)
+				}
+			case "budget":
+				if len(doc.Differences) != 1 || doc.Differences[0].Field != "budget" || !strings.Contains(string(doc.Differences[0].Baseline), `"1.00"`) {
+					t.Fatal(doc.Differences)
+				}
+			default:
+				if len(doc.Differences) != 1 || doc.Differences[0].Field != "versions" {
+					t.Fatal(doc.Differences)
+				}
+			}
 			for _, s := range report.Summaries {
 				if s.N != 2 || s.V != 0 || s.Buckets["unscored"] != 2 {
 					t.Fatal("missing fake scores became pass/fail", s)

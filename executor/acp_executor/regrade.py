@@ -19,12 +19,16 @@ class EvidenceInsufficient(ValueError):
 def replay_identity(task):
     """Production compatibility excludes verifier bytes, but binds its inputs."""
     from acp_executor.control import manifest
+    from harbor.trial.regrade import check_task_regradable
     cfg = tomllib.loads((task / "task.toml").read_text("utf-8"))
-    if cfg.get("steps") or cfg.get("verifier", {}).get("environment_mode") != "separate" or not cfg.get("artifacts"):
-        raise ValueError("single-step separate verifier with declared artifacts required")
-    return digest({"instruction": hashlib.sha256((task / "instruction.md").read_bytes()).hexdigest(),
+    if cfg.get("steps") or check_task_regradable(task):
+        raise ValueError("a separate single-step Harbor verifier is required for replay")
+    identity = {"instruction": hashlib.sha256((task / "instruction.md").read_bytes()).hexdigest(),
                    "environment": cfg["environment"], "environment_files": manifest(task / "environment"),
-                   "artifacts": cfg["artifacts"], "schema_version": cfg["schema_version"]})
+                   "artifacts": cfg.get("artifacts", []), "schema_version": cfg["schema_version"]}
+    if (task / "trajectory.json").is_file():
+        identity["trajectory"] = hashlib.sha256((task / "trajectory.json").read_bytes()).hexdigest()
+    return digest(identity)
 
 
 def _identity(task: Path) -> dict:

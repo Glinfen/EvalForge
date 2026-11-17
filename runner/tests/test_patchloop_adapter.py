@@ -68,6 +68,15 @@ def test_output_limit_and_timeout(request_input, tmp_path):
     assert result.timed_out
 
 
+def test_evaluation_output_quota_does_not_stop_work_or_cancel_deadline(tmp_path):
+    code = "import sys,time; from pathlib import Path; print('x'*70000,flush=True); time.sleep(.2); Path('done').touch()"
+    result = run_process([sys.executable, "-c", code], tmp_path, 5, clean_environment(), 64, stop_on_output_limit=False)
+    assert result.overflow and len(result.stdout) == 64 and result.returncode == 0 and (tmp_path / "done").exists()
+    code = "import time; print('x'*70000,flush=True); time.sleep(10)"
+    result = run_process([sys.executable, "-c", code], tmp_path, .5, clean_environment(), 64, stop_on_output_limit=False)
+    assert result.overflow and result.timed_out
+
+
 @pytest.mark.skipif(os.name != "posix", reason="requires real Linux process-group semantics")
 def test_timeout_kills_descendant(tmp_path):
     pidfile = tmp_path / "child.pid"

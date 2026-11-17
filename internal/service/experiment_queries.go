@@ -18,7 +18,7 @@ type ExperimentView struct {
 	DatasetVersionID         string                   `json:"dataset_version_id"`
 	ProfileIDs               []string                 `json:"profile_ids"`
 	SourceKind               string                   `json:"source_kind"`
-	Plan                     ExperimentInput          `json:"plan"`
+	Plan                     ExperimentPlan           `json:"plan"`
 	EvaluationProtocol       EvaluationPlan           `json:"evaluation_protocol"`
 	CreatedAt                time.Time                `json:"created_at"`
 	State                    string                   `json:"state" enum:"running,completed,cancelled"`
@@ -30,6 +30,9 @@ func readExperiment(ctx context.Context, st *store.Store, e domain.Experiment) (
 	v := ExperimentView{ID: e.ID, Name: e.Name, Purpose: e.Purpose, AcceptanceManifestSHA256: e.AcceptanceManifestSHA256, DatasetVersionID: e.DatasetVersionID, ProfileIDs: e.ProfileIDs, SourceKind: e.SourceKind, CreatedAt: e.CreatedAt, Provisional: true}
 	if err := json.Unmarshal(e.Plan, &v.Plan); err != nil {
 		return v, err
+	}
+	if v.Plan.RepeatCount == 0 {
+		v.Plan.RepeatCount = 1
 	}
 	if err := json.Unmarshal(e.EvaluationProtocol, &v.EvaluationProtocol); err != nil {
 		return v, err
@@ -250,7 +253,7 @@ func (s *Service) ExperimentSamples(ctx context.Context, experimentID string, in
 		out.NextCursor = pageCursor(last.CreatedAt, last.ID, scope)
 	}
 	for _, row := range rows {
-		v := SampleView{ID: row.ID, ExperimentID: experimentID, CaseID: row.CaseID, ProfileID: row.ProfileID, RepeatIndex: 1, SnapshotSHA256: row.InputSHA256, Attempts: []AttemptV2View{}}
+		v := SampleView{ID: row.ID, ExperimentID: experimentID, CaseID: row.CaseID, ProfileID: row.ProfileID, RepeatIndex: row.RepeatIndex, SnapshotSHA256: row.InputSHA256, Attempts: []AttemptV2View{}}
 		attempts, err := st.Attempts(ctx, row.ID)
 		if err != nil {
 			return out, translate(err)

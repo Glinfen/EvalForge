@@ -26,7 +26,7 @@ class FixedPatch(BaseAgent):
         script = r"""import base64,json
 from pathlib import Path
 v=json.loads(base64.b64decode(__PAYLOAD__))
-p=Path('/workspace/repo')/v['patch']['file']
+p=Path.cwd()/v['patch']['file']
 s=p.read_text()
 if v['correct']:
  for old,new in v['patch']['replacements']:

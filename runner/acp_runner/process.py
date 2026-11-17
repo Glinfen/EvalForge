@@ -35,7 +35,7 @@ def kill_group(process: subprocess.Popen):
 
 
 def run_process(argv: list[str], cwd: Path, timeout: float, env: dict[str, str],
-                stdout_limit: int = MAX_JSON) -> ProcessResult:
+                stdout_limit: int = MAX_JSON, *, stop_on_output_limit: bool = True) -> ProcessResult:
     if timeout <= 0:
         return ProcessResult(-1, b"", b"", timed_out=True)
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
@@ -68,8 +68,10 @@ def run_process(argv: list[str], cwd: Path, timeout: float, env: dict[str, str],
     timed_out = False
     try:
         while process.poll() is None:
-            if overflow.is_set() or time.monotonic() >= deadline:
-                timed_out = not overflow.is_set()
+            if stop_on_output_limit and overflow.is_set():
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
                 break
             try:
                 process.wait(timeout=min(0.05, max(0.001, deadline - time.monotonic())))

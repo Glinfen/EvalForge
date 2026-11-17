@@ -5,6 +5,20 @@ import (
 	"time"
 )
 
+// Assessments materialize the complete plan, including members without scores.
+const MaxExperimentSamples = 100
+
+func ValidRepeatCount(count int) bool {
+	return count == 1 || count >= 3 && count <= MaxExperimentSamples
+}
+
+type RepeatPolicy struct {
+	Workspace    string `json:"workspace"`
+	Cache        string `json:"cache"`
+	EnqueueOrder string `json:"enqueue_order"`
+	Concurrency  string `json:"concurrency"`
+}
+
 type Experiment struct {
 	ID                       string          `json:"id"`
 	Name                     string          `json:"name"`

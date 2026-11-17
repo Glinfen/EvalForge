@@ -4,9 +4,9 @@ Agent Control Plane 用 Go、PostgreSQL 和 River 管理 coding agent 的任务�
 
 ## v0.2-A 发布说明
 
-2026-11-15 发布。v0.2-A 保留 v1 任务接口，新增 v2 实验工作台、Codex 和 PatchLoop 的 Harbor 执行、ATIF v1.7/v1.8 轨迹、不可变评分、独立回放和按执行归属的费用报告。已有部署须将数据库迁移到 schema 14。[迁移窗口与回退](#迁移窗口与回退)
+2026-11-15 发布。v0.2-A 保留 v1 任务接口，新增 v2 实验工作台、Codex 和 PatchLoop 的 Harbor 执行、ATIF v1.7/v1.8 轨迹、不可变评分、独立回放和按执行归属的费用报告。该发行版对应 schema 14。[当前迁移要求与回退](#迁移窗口与回退)
 
-正式配置下，两种 agent 各完成两道题。四份初评均取得有效结果，三个补丁通过 verifier。两个 OpenJarvis 工作区的独立回放均复现了各自的初评。真实验收清单及无模型复验命令见本文末尾。[v2 验收](#v2-验收)
+旧版 verifier 的正式验收中，两种 agent 各完成两道题。四份初评中三个补丁通过，两个 OpenJarvis 工作区的独立回放复现了当时的初评。当前 OpenJarvis 使用原题共享 verifier，这一版本需要单独记录成绩。[v2 验收](#v2-验收)
 
 ## 构建输入
 
@@ -240,7 +240,13 @@ worker 启动及之后每 30 秒检查数据目录、磁盘水位、固定镜像
 }
 ```
 
-显式选择 1–50 道不同题、1–2 个不同配置；repeat_count 省略时为 1，其他值拒绝。可沿用 preflight 的能力和金额限制字段。题集和 case/profile 选择归一化后计算幂等 hash，选择顺序不影响身份；不同请求复用同 key 返回 409。幂等记录按部署和操作隔离。已成功请求的重放不因 worker 快照后来过期而失效；新请求及补跑会在业务事务内重新检查 TASK-04 门槛。
+选择 1–50 道不同题和 1–2 个不同配置。`repeat_count` 省略或为 1 时，每个组合执行一次。一致性评测每个组合重复至少 3 次。预检和提交都按「题数 × 配置数 × 重复次数」计算计划样本数，单个实验最多 100 个样本。每个配置的单次费用预算按题数和重复次数计入总额。`acceptance` 用途还须匹配管理员清单中的 `repeat_count`，旧清单按 1 次处理。
+
+预检返回的 `repeat_policy` 在提交时写入固定计划。每次独立运行有自己的 `sample_id` 和从 1 开始的 `repeat_index`，使用同一输入快照与预算。执行器按 attempt 分配工作区和可写任务缓存。系统逐轮按题目顺序入队，配置按 ID 排序并逐轮轮换起始配置。River 按部署共享容量调度，实际开始时间可在执行记录中查看。
+
+比较页逐题列出计划次数、有效评分、通过和失败次数。全部重复有有效独立评分时归为全通过、全失败或混合，其余归为不完整。按运行加权的通过率用全部有效独立运行作分母。按题等权的通过率先求每题的有效通过率，再对有有效评分的题取平均，同时显示纳入的题数。人工介入或选用补跑的样本仍在计划分母内。每题的耗时和完整费用范围分别标出观测覆盖数。旧单次实验继续使用原评分口径。
+
+题集和 case/profile 选择归一化后计算幂等 hash，选择顺序不影响身份。更改重复次数后复用同一幂等键会返回 409。幂等记录按部署和操作隔离。已成功请求的重放不因 worker 快照后来过期而失效，新请求及补跑会在业务事务内重新检查执行条件。
 
 experiment、固定样本成员、task 快照、attempt、initial grade 占位、execution session、River job、幂等响应一次提交，任何一步失败全部回滚。sample_id 即该计划成员的 task UUID；补跑不增加计划成员，也不重建输入快照或更换评分版本。列表游标绑定状态或所属 experiment，不可跨条件复用。分页顺序稳定，状态筛选仍反映每次查询时的最新执行状态，不承诺跨请求冻结动态状态。
 
@@ -264,10 +270,10 @@ supervisor 写 `shared/result.json` 原始报告，`resources_stopped=false` 表
 
 | 上限或时限 | 值 |
 | --- | --- |
-| agent / verifier 预算上限 | 20 分钟 / 5 分钟 |
-| 单次硬截止上限 | 30 分钟，且大于两个阶段预算之和 |
+| 平台自定义题目的 agent / verifier 配置上限 | 20 分钟 / 60 分钟。原生任务的两个阶段时限由 Harbor 读取原题配置 |
+| 单次 worker 硬截止上限 | 3 小时。默认真实评测配置预留 150 分钟，以容纳原题执行、验题和环境准备 |
 | 清理宽限 | 90 秒；单次控制锁/RPC 上界 25 秒 |
-| River job timeout / rescue | 32 分 30 秒 / 34 分 30 秒 |
+| River job timeout / rescue | 3 小时 2 分 30 秒 / 3 小时 4 分 30 秒 |
 
 Prometheus 指标记录排队时间、活跃 owner、待清理资源、孤儿资源、接管次数和停止耗时。API 和 worker 可分别配置专用 metrics 监听地址。结构化日志用 experiment、sample、attempt、grade、job 和资源 ID 关联一次执行。
 
@@ -275,20 +281,54 @@ Prometheus 指标记录排队时间、活跃 owner、待清理资源、孤儿资
 
 ## 题集准备与 agent 接入
 
-Codex 使用 Harbor 0.25.0 的原生 adapter，固定 CLI 0.157.1 和 `acp-codex-1`。PatchLoop 的两个 adapter 共用 0.1.0 源码清单 `9b0db124ab79…`。管理员通过 profile 的 `versions.adapter` 选择执行方式。
+### 导入原生 Harbor 题集
+
+已有 Harbor 题集可整批导入。以下命令在仓库根目录运行，使用 executor 锁定的 Harbor 0.25.0。先在本地查看题目、来源指纹、分组以及缺少的执行条件。
+
+```sh
+uv run --project executor --locked python scripts/import_harbor_dataset.py --path /path/to/harbor/tasks --output build/native-index
+```
+
+Hub 使用 `--dataset org/name@version` 替换 `--path`。命名 registry 可传 `--dataset suite@version --registry /path/to/registry.json`。已有 PatchLoop SWE-rebench 锁时追加 `--lock /path/to/suite-v1.lock.json`，导入器会逐文件核对锁定成员。查看输出中的 `dataset.json`，其中 `manifest.harbor.members` 包含全部成员，`manifest.tasks` 包含已准备的可执行题目。
+
+所有原生题集都保存 Harbor 返回的原始奖励。SWE-rebench 锁自带二元通过语义。其他题集默认只记录原分，若题集同样明确定义单一 `reward=0/1` 为未通过和通过，可在导入时加 `--binary-reward`。这项声明随 verifier 版本冻结。轨迹、工具调用、耗时和成本使用各自的指标及证据。
+
+在执行宿主上，使用已有 agent 工具镜像的固定 ID 批量构建原生任务环境。首次准备工具链可在下文的 `build_agent_tasks.py` 构建命令后加 `--skip-example-tasks`。下面的 `ACP_TOOLS_IMAGE` 取自构建输出 `images.json` 的 `tools_image`，`ACP_DATA_ROOT` 指向该 worker 的实际数据根。
+
+```sh
+uv run --project executor --locked python scripts/import_harbor_dataset.py \
+  --path /path/to/harbor/tasks --tools-image "$ACP_TOOLS_IMAGE" \
+  --output build/native-ready --data-root "$ACP_DATA_ROOT"
+docker compose run --rm -v "$PWD/build/native-ready/catalog.json:/inputs/catalog.json:ro" \
+  seed --catalog-v2 /inputs/catalog.json
+```
+
+附加可重复的 `--build-case CASE_ID` 可只准备本次要跑的题，其余题仍在目录中。已有同版绑定可传 `--images /path/to/images.json`。绑定包含原题指纹、固定镜像、工作目录、原镜像用户及运行时版本。旧版绑定需要重新准备。当前支持 Linux 单服务、单步、公共网络的题目。需要 Compose 辅助服务、GPU、另一份 verifier 镜像或注入宿主变量的题，在目录中显示阻塞原因。
+
+任务可声明 0.25 至 4 个 CPU 和 128 至 8192 MiB 内存。未声明时平台分配 1 个 CPU 和 2048 MiB，每个任务容器的 PID 上限为 256。agent 以 UID 10001 运行。原题健康检查和收集命令沿用原镜像用户，verifier 使用原题指定的用户或原镜像用户。
+
+登记后在 **新建评测 → 题集版本** 选择刚导入的版本，可搜索题目、选择已准备的开发题、查看阻塞原因。日常提交还要求对应 profile 的准备证据覆盖这个题集版本，且 worker 就绪。管理员通过下文的 `prepare_harbor_tasks.py catalog --prepared` 登记所需版本和 profile，再沿用原有的真实模板验收流程。共享 verifier 使用同一个容器中的最终工作区评分，独立复评还需要该次运行保存了合格的产物。
+
+### 已有 agent 与示例题集
+
+Codex 的默认评测使用 Harbor 0.25.0 原生适配器、CLI 0.169.0 和历史 SWE-rebench 无人值守修复指令。适配器 `acp-codex-swe-rebench-0.169.0-1` 禁用网页搜索，保留生产代码修改和已有测试运行规则。历史快照中的 `acp-codex-1` 对应 CLI 0.157.1。PatchLoop 的包版本为 0.1.0，profile 的 `versions.adapter` 同时标识执行方式和源码版本。[Codex 评测指令](executor/acp_executor/codex-swe-rebench.md)
 
 - `acp-patchloop-9b0db124ab79-1` 运行公开 CLI。需要人工审批时以 `approval_required` 收尾，保存事件、会话及退出原因。
-- `acp-patchloop-eval-1` 使用 PatchLoop 的 `drive_benchmark_runtime`。Harbor 验证 agent 容器的归属、镜像和主机名后，驱动只对满足上游条件的单个 `run_command` 消费一次授权，并从原 checkpoint 恢复。显式审批或拒绝规则继续生效。授权决定即时写入 `/logs/agent/benchmark-approvals.jsonl`，进程超时后也能核对。正常结束时，原生结果和会话的 `benchmark_approvals` 还会记录授权 ID、参数指纹、范围和最终状态。[适配器](executor/acp_executor/patchloop_eval.py) · [锁定的依赖](executor/patchloop-eval.lock.json)
+- 真实实验必须在冻结的 profile 中显式设置 `permission_mode`。Codex 使用 `codex_exec`，PatchLoop 使用 `sandboxed_benchmark_v1` 和适配器 `acp-patchloop-eval-a8ccc0667471-3`。普通提交、验收提交及新尝试复用同一预检，缺少匹配模式时返回 `evaluation_mode_required`。升级原生题目时重新生成带 `harbor-verifier-2` 标记的镜像绑定。旧配置仍可查询和处理历史证据。
+- 原生题目保留 Harbor 的预构建镜像启动文件、可执行辅助脚本、初始轨迹、健康检查、主服务产物收集和原题 reward。独立 verifier 可使用 `/logs/artifacts` 和题目声明的产物目标。PatchLoop 的命令可以写题目工作区和 `/tmp`。命令沙箱会拒绝创建 socket、运行 `chmod` 和读取 `/root` 的缓存，这会影响依赖本地服务、修改执行位或依赖 root 缓存的项目。独立 verifier 使用原题的网络和执行环境。
+- PatchLoop 使用提交 `a8ccc0667471624a7787b82e26615d6b8e05a360` 的评测驱动、原生题目工具策略和步数预算。Harbor 核实运行容器、镜像和工作区后，符合条件的命令使用一次性沙箱授权。每次授权记录在 `/logs/agent/benchmark-approvals.jsonl`。[适配器](executor/acp_executor/patchloop_eval.py) · [提交与包指纹](executor/patchloop-eval.lock.json)
 
 评测达到 agent 时限时，父进程先停止模型和工具，再从 PatchLoop 的会话数据库封存已完成的响应、工具结果及在途请求的 ID。缺失的响应在轨迹中保持缺失。评测代理可用请求头 `X-Client-Request-Id` 关联每次物理请求。取得完整用量回执后，`python -m acp_executor.patchloop_receipts <attempt 所有者目录>` 从标准输入读取回执、原始轨迹哈希、执行起止时间、冻结单价及汇率，生成供现有导入器读取的新 revision。原始轨迹和费用报告可继续按原哈希复核。[回执绑定](executor/acp_executor/patchloop_receipts.py)
 
-默认构建将锁定的评测驱动装入两套题目镜像。首次构建可传入 `--patchloop-eval-source <PatchLoop 仓库>`。已准备的四份依赖可随 `package_workspace.py --include-evaluation-driver` 封装，构建时逐份校验哈希。只需要交互 CLI 的构建可显式使用 `--cli-only`。工具执行受题目编辑规则、Linux Landlock ABI 4 和 libseccomp 限制，Harbor 与 worker 管理容器资源、时限和 verifier。[工具进程限制](executor/acp_executor/patchloop_tool.py) · [无模型回归](executor/tests/patchloop_evaluation_probe.py)
+首次构建传入 `--patchloop-eval-source <PatchLoop Git 仓库>`，脚本从固定的提交对象导出运行时和驱动。后续可用 `package_workspace.py --include-evaluation-driver` 携带已校验的依赖离线构建。评测解释器与交互 CLI 各自加载对应源码，启动时校验实际导入路径及文件内容。`--cli-only` 仅构建交互 CLI。命令受题目编辑规则、Linux Landlock ABI 4 和 libseccomp 限制。[工具进程限制](executor/acp_executor/patchloop_tool.py) · [无模型回归](executor/tests/patchloop_evaluation_probe.py)
 
 PatchLoop 原固定版本在 CLI 加载规则后改变了 gateway 的有效策略版本，导致 allow/deny 都失配。`executor/patches/patchloop-policy-binding.patch` 仅修复配置规则的版本绑定；持久化规则和授权不续期。原始来源、补丁及修补后清单分别由 `executor/patchloop.lock.json` 固定，构建时校验全部 214 个文件。修补结果独立放在 `build/patchloop-vnext/<source-prefix>/source`，不替换 v1 的来源或关联项目工作区；这是显式兼容修补，并非未经修改的上游发行版。
 
-默认 executor 使用 DeepSeek 官方连接和 `DEEPSEEK_API_KEY` 凭据引用。两个评测 profile 都使用 `deepseek-flash`、high effort 和 300 秒 agent 时限，PatchLoop 使用 `acp-patchloop-eval-1`。原生费用估算沿用已验证的中国闲时单价和冻结汇率。使用其他费率或计量代理时，通过 `--bindings` 传入审核后的非敏感连接定义，Compose 构建使用 `ACP_AGENT_BINDINGS`。实际密钥由 worker 环境提供，真实运行由部署开关和预检控制。[正式连接](executor/deepseek-evaluation.toml) · [评测主配置](executor/evaluation-profiles.json)
+默认 executor 使用 DeepSeek 官方连接、`DEEPSEEK_API_KEY` 凭据引用和 `deepseek-flash` 的 high effort。Harbor 原生题目的 agent 和 verifier 时限均来自 `task.toml`。例如 SWE-rebench 两个阶段各为 3,000 秒。Control Plane 负责整次运行的故障回收，worker 总预算不足时报告 `native_deadline_short`。Harbor 验证器返回 0 时记录未通过，验证器异常且未产出 reward 时保留缺分和原生异常类型。原生费用估算沿用已验证的中国闲时单价和冻结汇率。使用其他费率或计量代理时，通过 `--bindings` 传入审核后的非敏感连接定义，Compose 构建使用 `ACP_AGENT_BINDINGS`。实际密钥由 worker 环境提供。[正式连接](executor/deepseek-evaluation.toml) · [评测主配置](executor/evaluation-profiles.json)
 
-`datasets/harbor-mvp` 保留原六题 fixture、文件限制和测试；`datasets/real-subset` 单独登记一个固定 OpenJarvis 开发题，保留上游 verifier 及全部 18 项测试。后者是曾经检查过的开发样本，不能用于无偏效果比较。两套题集均预构建镜像，工作区逐文件 manifest 用于独立 verifier 恢复检查；缺文件、测试收集失败及环境错误不记为有效未通过。
+`datasets/real-subset` 的 OpenJarvis 开发题和整批 SWE-rebench 经过同一个原生导入入口。Harbor 在最终工作区执行原题的 `tests/test.sh`，使用原题的公共网络、测试配置和 3000 秒 verifier 时限。题目结果取自 Harbor 读取的 `reward.json` 或 `reward.txt`。单一 `reward` 为 0 或 1 时生成 `task.pass`。部分分和多项奖励原样保存在 `verifier_record`，布尔通过率记作不可评。缺少奖励或 Harbor 验证异常时记录评分错误。原六道 `harbor-mvp` fixture 仍使用各自题目定义中的文件规则。
+
+升级已登记的 OpenJarvis 时，用新构建标签运行下方命令并登记新目录。题集版本和 verifier revision 都会变化。历史独立 verifier 的成绩及回放仍可按其原版本查询。原题声明共享环境且没有恢复产物，新版本支持重新运行整题。
 
 在已准备固定 PatchLoop 来源与 runner 镜像的 Linux 服务器执行：
 
@@ -303,7 +343,7 @@ uv run --project executor --frozen python scripts/prepare_harbor_tasks.py instal
 
 ## 轨迹与发布证据
 
-当前 schema 为 **14**。新事件的规范 JSON 原文与哈希、来源序号、读取游标保存在同一不可变行，批量追加使用 pgx `CopyFrom`。schema 10–13 的原文仍从历史附表读取。升级保留原记录和原游标，旧 spool 仍可补回缺失原文。迁移会为历史键建立部分索引，请按[迁移窗口与回退](#迁移窗口与回退)一起切换 API 和 worker。
+从 schema 14 起，新事件的规范 JSON 原文与哈希、来源序号、读取游标保存在同一不可变行，批量追加使用 pgx `CopyFrom`。schema 10–13 的原文仍从历史附表读取。升级保留原记录和原游标，旧 spool 仍可补回缺失原文。迁移会为历史键建立部分索引，请按[迁移窗口与回退](#迁移窗口与回退)一起切换 API 和 worker。
 
 生命周期事件写入独立平台 spool；Codex/PatchLoop 的原生证据目前在 trial 结束后采集，明确标记 `native_delivery=terminal`。原生时间缺失时保留 null，不以采集时间代替模型时间。
 
@@ -370,11 +410,13 @@ assessment 从 schema **12** 引入；先运行 `migrate`，再更新 API 和 wo
 
 `acp-aggregate-1` 按 pending、intervened、cancelled、完成条件、有效 verifier true/false、已确认错误、unscored 的顺序分桶。返回计划通过率、有效评分通过率、判分覆盖率及各自分子/分母；空分母为 null，pending 时最终计划通过率为 null，临时比例另列。超时后的有效通过事实在默认协议下可计入通过，取消与人工介入仍优先排除。API 返回逐样本 outcome，页面无需自行实现另一套统计规则。
 
-比较按 case revision/repeat 配对，repeat 仍固定为 1。数据、环境、预算、权限、协议、评分版本/来源或选择规则不兼容时只并列展示原因，不输出提升/退化结论；agent/model 仅在预先声明后允许不同。缺评分的配对记为 unpaired。耗时和费用差异只使用双方可比较的观测并返回覆盖率，零基线的相对变化为 null。耗时提供所有结果及分组的有效数、缺失数、min/max/p50/p95，分位数按线性插值计算。
+重复实验使用 `acp-aggregate-2`。manifest 固定重复次数和执行策略，`summaries[profile_id].repeats` 提供每题分类、按运行和按题加权的有效通过率，以及每题耗时和费用的观测范围。
+
+比较按 `case_revision` 和 `repeat_index` 配对，每一轮分别保留双方的样本和评分。单次评测的序号为 1。数据、环境、预算、权限、协议、评分版本/来源或选择规则不兼容时只并列展示原因，不输出提升/退化结论；agent/model 仅在预先声明后允许不同。缺评分的配对记为 unpaired。耗时和费用差异只使用双方可比较的观测并返回覆盖率，零基线的相对变化为 null。耗时提供所有结果及分组的有效数、缺失数、min/max/p50/p95，分位数按线性插值计算。
 
 美元以十进制字符串和 `big.Rat` 精确加总；非终止小数的均值/相对变化保留 12 位小数。报告同时保存所选尝试和整个实验截至 cutoff 的所有尝试费用，补跑、失败和复评不会消失；各 profile 汇总也保留对应范围。确定性验证、模型 judge、分析费用分别列出，目前没有计算资源计价数据时明确为 unknown。不同 grade 的金额与覆盖信息不能拼成完整费用。来源 fake/real 随实验固定；未知调用数的 `unknown_units=null`，不会假设为零。`operation_in_progress` 表明其他尝试/评分仍运行，费用只表示截止时已知小计。
 
-固定样例见 `testdata/vnext/evaluation/assessments.json`。无模型服务器验收入口 `scripts/verify_assessments.py --evidence <新目录> --module-cache <只读模块缓存>` 只接受 `/data/agent-control-plane/vnext-task10-*` 独立目录；运行 Go 构建、PostgreSQL 18、目标 race 测试及 v1 比较回归，按所有权标签清理本次容器和内部网络。
+单次评测样例见 `testdata/vnext/evaluation/assessments.json`，重复运行的 G04/G05 等用例见 `testdata/vnext/evaluation/repeats.json`。无模型服务器验收入口 `scripts/verify_assessments.py --evidence <新目录> --module-cache <只读模块缓存>` 只接受 `/data/agent-control-plane/vnext-task10-*` 独立目录；运行 Go 构建、PostgreSQL 18、目标 race 测试及 v1 比较回归，按所有权标签清理本次容器和内部网络。
 
 ## 失败案例
 
@@ -408,6 +450,18 @@ assessment 从 schema **12** 引入；先运行 `migrate`，再更新 API 和 wo
 旧格式案例显示 `legacy=true`；未保存的历史状态为 `unknown`，不使用当前状态补写历史。旧的非结构化备注不输出，不能验证的旧引用显示 unavailable；不符合当前来源约束的旧记录仍可读取，但追加修订返回 422，需要以明确来源另存案例。
 
 无模型服务器验收入口为 `scripts/verify_bad_cases.py --evidence <新目录> --module-cache <只读模块缓存>`，只接受 `/data/agent-control-plane/vnext-task11-*` 独立目录。它使用固定样例、隔离 PostgreSQL 18、Go race 和迁移/v1 兼容检查，并清理本次创建的容器与内部网络。
+
+### 从已确认案例创建回归评测
+
+在案例侧栏选择“发布回归集版本”，可引用原题，也可选择管理员另行登记的可执行题目。侧栏展示指令、环境指纹、基线指纹和 verifier。填写预期行为并确认后发布，随即可以用该版本创建评测。从新评测打开“原案例与证据”可查看当时的标注版本和修复前运行，该版本的案例侧栏也列出使用它的回归评测。
+
+`POST /api/v2/regression-sets` 使用 Bearer 凭据和 `Idempotency-Key`。请求包含 `bad_case_id`、`bad_case_revision_id`、`selection`、`expected_behavior` 和 `reviewed: true`。创建新集时填写 `name`，向现有版本追加或修订题目时填写 `parent_dataset_version_id`。`selection=original` 引用案例原题，`selection=registered` 还需指定 `task_dataset_version_id`、`task_case_id`。成功返回新题集版本 ID 和成员标识。案例或父版本冲突时返回 409，客户端应重新读取版本后核对。
+
+另行构造的题目通过现有 `seed --catalog-v2` 流程登记，任务树和 verifier 沿用原准备流程。catalog 的 dataset 条目可声明 `dataset_role` 为 `development_source` 或 `independent_evaluation`。省略时保留 `registered`，独立评测用途未声明。由案例发布的版本固定为 `development_regression`。提交和启动时会核对所选题目的准备证据，执行使用各成员原任务树的指纹。
+
+### 下载固定评测报告
+
+在“配置比较与报告”中保存或选择已有固定报告，即可下载 Markdown 或 JSON。`GET /api/v2/experiments/{id}/assessments` 按截止时间分页列出已封存报告。下载接口为 `GET /api/v2/assessments/{id}/report?format=markdown` 或 `format=json`。文件记录 assessment ID、选择清单及其 SHA-256、评测协议、配置差异、分母、费用范围和证据链接。证据链接以部署根地址为基准，使用和 API 相同的 Bearer 鉴权。后续补跑和复评只会进入新封存的 assessment。
 
 ## 浏览器评测工作台
 
@@ -498,7 +552,7 @@ suite 为 `db`、`lifecycle`、`browser`、`deployment`，case 只接受 `--list
 
 ### 迁移窗口与回退
 
-当前 schema 为 **14**。事件原文迁移需短暂停写，并在历史行上建立部分索引，窗口应计入旧库索引构建时间。已有部署按以下顺序操作。
+当前 schema 为 **16**。迁移 16 增加题集用途与回归版本的来源关系，旧 catalog 条目标为 `registered`。历史封存报告保留原始清单，导出时对未记录的题集用途标注 `unrecorded`。迁移 15 引入独立重复运行，历史样本保留序号 1。从 schema 13 或更早版本升级时，窗口还应计入迁移 14 建立历史事件部分索引的时间。已有部署按以下顺序操作。
 
 1. 在独立副本恢复当前数据库与对应证据，先验证迁移、幂等 seed、fake 工作和历史读取。记录当前 schema、源码/镜像指纹与备份位置。
 2. 关闭新 v2 提交，并在入口维护窗口阻止 v1 新执行/补跑/批次提交；v2 开关只覆盖 v2，不能代替 v1 入口限制。保留查询与取消，等待全部 attempt、grade 达到终态，并确认 execution_sessions 的停止证明、待清理状态及本部署 Docker 资源。无法确认停止就不进入迁移窗口。
@@ -542,6 +596,6 @@ python3 scripts/verify_vnext_real.py --plan build/vnext/real-plan.json --execute
 
 停损累计 `experiment_operation_costs` 中的 `agent`、`model_judge` 和 `analysis` 费用。任一预算内分组缺失或覆盖不完整，或累计已知 USD 达到 `stop_known_usd`，即停止提交下一个 attempt。新增操作种类默认纳入预算。`deterministic_verification` 记录本地 verifier 与规则评分的计算费用，单独保留原始覆盖状态，包括 `unknown`。客户端在离线复评后使用更新的费用分组，断线后用同一清单和 run ID 从已保存的报告恢复。
 
-每个单元的报告一经封存，客户端先保存该单元费用和矩阵小计，再处理子集复评。缺少已发布的回放包，或复评接口返回 `422 evidence_insufficient` 时，该单元记录 `replay_outcome=evidence_insufficient`。预算允许时继续下一单元，B3 留待取得回放证据后判定。其他请求错误会暂停本轮，恢复时复用相同幂等键，已有 grade ID 时直接查询该评分。
+每个单元的报告封存后，客户端保存费用和矩阵小计。当前 OpenJarvis 原题使用共享 verifier，示例清单的 `replay_evaluator_id` 为 `null`。对支持独立回放的旧版本或其他题，可在清单指定复评器 ID。缺少已发布的回放包或接口返回 `422 evidence_insufficient` 时，客户端记录原因，在预算内继续下一单元。恢复时复用原幂等键及已经创建的 grade ID。
 
 每轮原始记录单独保存在 `build/vnext/<run-id>/`，可按运行标识复核原始请求、回执、轨迹和验收报告。

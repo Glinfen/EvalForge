@@ -1,11 +1,9 @@
-# 固定真实开发子集
+# OpenJarvis 开发样题
 
-本版本只含 `open-jarvis__OpenJarvis-465`，沿用此前 SWE-rebench Harbor 转换的题目描述、原测试脚本、测试名单和日志解析器。来源仓库、base commit、原始镜像 digest、描述与验证器文件指纹写入 `manifest.json`。未包含原项目全部源码，运行时从固定公开基线镜像构建。
+`open-jarvis__OpenJarvis-465` 来自 SWE-rebench 2026 年 7 月题集。该题曾在旧实验中出现过，用于检查接入兼容性。目录保留上游包的七个文件。`manifest.json` 记录父题集的内容哈希、开发集分组及逐文件 SHA-256。
 
-该题此前已经检查过，并曾按旧实验中 PatchLoop 未通过、Codex 通过的条件选出；因此只能用于开发兼容性验收，不能视为随机样本或用来报告 agent 效果比较。与六个 MVP 题目使用不同 suite，分别记录结果。本任务不调用真实模型。
+默认构建命令与整批导入都调用 Harbor 的题集解析器。准备阶段校验原题，将 agent 工具叠加到原题环境镜像。参考解答留在管理员的源目录。Harbor 在 agent 结束后上传原始 `tests/`，在共享工作区执行 `tests/test.sh`。脚本负责还原其目标测试、应用测试补丁、运行测试、解析结果并写入 reward。原题配置允许公共网络，verifier 时限为 3000 秒。
 
-任务限定为单服务、单步骤，只允许修改 `src/openjarvis/cli/agent_cmd.py`，原测试、依赖及配置不可修改。代理工作区为 `/workspace/repo`；预构建的 Python 3.13 项目依赖保留在 `/OpenJarvis/.venv`，不随代理产物覆盖。独立 verifier 从固定 Git commit 恢复新副本，应用允许的变更，并离线执行原 `test.sh`。无动态安装、联网或模型调用。
+平台把 Harbor 返回的 rewards 保存为 `verifier_record`。本题的 `reward=1` 和 `reward=0` 分别计为通过和未通过。Harbor 未产出结果时记录验证错误。本题的 `artifacts` 为空，复现实验需要用相同题集和镜像重新运行。
 
-原脚本可在测试收集失败时输出 reward=0，因此外层先删除其临时 reward，再验证 JUnit 与原 `FAIL_TO_PASS`、`PASS_TO_PASS` 的全部 18 项测试一致。测试缺失、跳过、setup error、超时和矛盾报告均记为 verifier error。固定正确/错误补丁仅用于验证这条链路。
-
-构建与恢复入口：`scripts/build_agent_tasks.py`、`scripts/prepare_harbor_tasks.py`。恢复输入包含固定镜像 ID、task 内容指纹、基线 commit 及工作区逐文件清单；不依赖历史临时容器或手工修改。
+旧的独立 verifier 曾检查改动文件名单和 JUnit 执行情况，历史成绩绑定其原始 revision。新构建会生成独立的题集版本和 verifier revision。[构建与登记步骤](../../README.md#题集准备与-agent-接入)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"agentcontrolplane/internal/runner"
 	"agentcontrolplane/internal/service"
 	"agentcontrolplane/internal/store"
+	"agentcontrolplane/internal/testutil"
 	"agentcontrolplane/migrations"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -388,6 +390,53 @@ func TestVNextFrozenMembershipAndEvidence(t *testing.T) {
 	rejectSQL(t, p, ctx, `UPDATE bad_case_revisions SET annotation='{"changed":true}' WHERE id=$1`, revision)
 }
 
+func TestRepeatMigrationPreservesSingleRunAssessment(t *testing.T) {
+	p, ctx := integrationPool(t)
+	db := stdlib.OpenDBFromPool(p)
+	defer db.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = provider.UpTo(ctx, 14); err != nil {
+		t.Fatal(err)
+	}
+	d, profile, task, _ := testutil.HistoricalV2Attempt(t, p, ctx)
+	id := uuid.NewString()
+	mustSQL(t, p, ctx, `INSERT INTO experiments(id,dataset_version_id,profile_ids,evaluation_protocol,source_kind,plan)
+		VALUES($1,$2,$3,'{}','fake','{"repeat_count":1}')`, id, d.ID, []string{profile.ID})
+	mustSQL(t, p, ctx, `INSERT INTO experiment_samples(experiment_id,task_id,case_id,profile_id) VALUES($1,$2,$3,$4)`, id, task.ID, task.CaseID, profile.ID)
+	mustSQL(t, p, ctx, `UPDATE experiments SET sealed=true WHERE id=$1`, id)
+	s := &service.Service{Pool: p}
+	fixed, err := s.CreateAssessment(ctx, "single-run", service.AssessmentInput{ExperimentID: id, Partial: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Assessment(ctx, fixed.Body.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Assessment(ctx, fixed.Body.ID)
+	if err != nil || !reflect.DeepEqual(before, after) || after.Manifest.RulesVersion != "acp-aggregate-1" || after.Summaries[profile.ID].Repeats != nil {
+		t.Fatal("schema 14 assessment changed", err)
+	}
+	file, err := s.AssessmentExport(ctx, fixed.Body.ID, "json")
+	if err != nil || !strings.Contains(string(file.Data), `"dataset_role": "unrecorded"`) || !strings.Contains(string(file.Data), before.ManifestSHA256) {
+		t.Fatal("historical export lost its frozen digest or inferred a dataset role", err)
+	}
+	plan, err := s.Experiment(ctx, id)
+	if err != nil || plan.Plan.RepeatCount != 1 || plan.Plan.RepeatPolicy != nil {
+		t.Fatal("historical repeat plan changed", err)
+	}
+	samples, err := store.New(p).AssessmentSamples(ctx, id)
+	if err != nil || len(samples) != 1 || samples[0].RepeatIndex != 1 || samples[0].Task.InputSHA256 != task.InputSHA256 {
+		t.Fatal("historical membership changed", err)
+	}
+}
+
 func TestVNextScoreEvidenceTypes(t *testing.T) {
 	p, ctx := integrationPool(t)
 	if err := platform.Migrate(ctx, p); err != nil {
@@ -441,8 +490,7 @@ func TestVNextEvidenceGuardsUpgradeFromV4(t *testing.T) {
 	if _, err = provider.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	d, profile := v2Catalog(t, p, ctx)
-	_, a := v2TaskAttempt(t, p, ctx, d, profile)
+	_, _, _, a := testutil.HistoricalV2Attempt(t, p, ctx)
 	g := newGrade(t, p, ctx, a.ID, newEvaluator(t, p, ctx), "initial", nil)
 	session(t, p, ctx, a.ID, g)
 	score := publishScore(t, p, ctx, a.ID, g)

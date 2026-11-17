@@ -50,7 +50,7 @@ export async function result<T>(
 // Downloads use the same authenticated transport. No token is put into a URL.
 export async function download(path: string, name: string) {
   if (
-    !/^\/api\/v2\/(artifacts\/[0-9a-f-]+|bad-cases\/[0-9a-f-]+\/export)(\?|$)/.test(
+    !/^\/api\/v2\/(artifacts\/[0-9a-f-]+|bad-cases\/[0-9a-f-]+\/export|assessments\/[0-9a-f-]+\/report)(\?|$)/.test(
       path,
     )
   )

@@ -15,8 +15,6 @@ import (
 	"agentcontrolplane/internal/artifacts"
 	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/platform"
-	"agentcontrolplane/internal/queue"
-	"agentcontrolplane/internal/runner"
 	"agentcontrolplane/internal/service"
 	"agentcontrolplane/internal/store"
 	"agentcontrolplane/internal/testutil"
@@ -47,13 +45,28 @@ func TestTraceSchemaUpgradeAndLegacyPayloadRecovery(t *testing.T) {
 	if _, err = provider.UpTo(ctx, 9); err != nil {
 		t.Fatal(err)
 	}
-	client, err := queue.NewInsertClient(pool)
-	if err != nil {
+	root := t.TempDir()
+	svc := &service.Service{Pool: pool, DataRoot: root}
+	_, profile, task, attempt := testutil.HistoricalV2Attempt(t, pool, ctx)
+	e := environment{pool: pool, ctx: ctx, id: attempt.ID, root: filepath.Join(root, "mvp", "attempt", attempt.ID), s: svc}
+	if err := os.MkdirAll(filepath.Join(e.root, "shared", "snapshots", "test"), 0750); err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
-	svc := &service.Service{Pool: pool, Queue: client, Runner: &runner.Fake{DataRoot: root}, DataRoot: root}
-	e := setupEnv(t, &testutil.Env{Service: svc, Context: ctx, Root: root})
+	// Schema 9 already bound trace artifacts to an execution session and its
+	// initial grade. Populate those historical rows before exercising the upgrade.
+	ev, grade := uuid.NewString(), uuid.NewString()
+	if _, err = pool.Exec(ctx, `INSERT INTO evaluator_revisions(id,name,revision,code_sha256,image,config,requirements,metrics,timeout_ms)
+		VALUES($1,'legacy','1',$2,$3,'{}','{}','["task.pass"]',1000)`, ev, task.InputSHA256, profile.Config.ExecutorImage); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO grade_runs(id,attempt_id,evaluator_revision_id,input_manifest,input_sha256,trigger,state)
+		VALUES($1,$2,$3,'{}',$4,'initial','running')`, grade, e.id, ev, task.InputSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO execution_sessions(owner_kind,owner_id,attempt_id,initial_grade_id,deployment_id,supervisor_name,trial_id,input_sha256,executor_image,resource_plan,resource_plan_sha256)
+		VALUES('attempt',$1,$1,$2,'mvp',$5,$5,$3,$4,'{}',$3)`, e.id, grade, task.InputSHA256, profile.Config.ExecutorImage, e.id); err != nil {
+		t.Fatal(err)
+	}
 	source, path := "native:legacy:epoch-1", "shared/snapshots/test/legacy.jsonl"
 	lines := [][]byte{}
 	data := []byte{}

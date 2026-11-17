@@ -20,8 +20,8 @@ func (s *Store) InsertExperiment(ctx context.Context, e domain.Experiment) error
 	_, err := s.db.Exec(ctx, `INSERT INTO experiments(id,name,purpose,acceptance_manifest_sha256,dataset_version_id,profile_ids,evaluation_protocol,source_kind,plan) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, e.ID, e.Name, e.Purpose, e.AcceptanceManifestSHA256, e.DatasetVersionID, e.ProfileIDs, e.EvaluationProtocol, e.SourceKind, e.Plan)
 	return err
 }
-func (s *Store) InsertSample(ctx context.Context, eID string, t domain.Task) error {
-	_, err := s.db.Exec(ctx, `INSERT INTO experiment_samples(experiment_id,task_id,case_id,profile_id,repeat_index) VALUES($1,$2,$3,$4,1)`, eID, t.ID, t.CaseID, t.ProfileID)
+func (s *Store) InsertSample(ctx context.Context, eID string, t domain.Task, repeatIndex int) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO experiment_samples(experiment_id,task_id,case_id,profile_id,repeat_index) VALUES($1,$2,$3,$4,$5)`, eID, t.ID, t.CaseID, t.ProfileID, repeatIndex)
 	return err
 }
 func (s *Store) SealExperiment(ctx context.Context, id string) error {
@@ -86,11 +86,12 @@ func (s *Store) ExperimentPage(ctx context.Context, state string, limit int, bef
 
 type SampleRow struct {
 	ID, CaseID, ProfileID, InputSHA256 string
+	RepeatIndex                        int
 	CreatedAt                          time.Time
 }
 
 func (s *Store) SamplePage(ctx context.Context, experimentID string, limit int, before *time.Time, id string) ([]SampleRow, error) {
-	rows, err := s.db.Query(ctx, `SELECT t.id,t.case_id,t.profile_id,t.input_sha256,t.created_at FROM experiment_samples m JOIN tasks t ON t.id=m.task_id WHERE m.experiment_id=$1 AND ($2::timestamptz IS NULL OR (t.created_at,t.id)<($2,$3::uuid)) ORDER BY t.created_at DESC,t.id DESC LIMIT $4`, experimentID, before, id, limit)
+	rows, err := s.db.Query(ctx, `SELECT t.id,t.case_id,t.profile_id,t.input_sha256,m.repeat_index,t.created_at FROM experiment_samples m JOIN tasks t ON t.id=m.task_id WHERE m.experiment_id=$1 AND ($2::timestamptz IS NULL OR (t.created_at,t.id)<($2,$3::uuid)) ORDER BY t.created_at DESC,t.id DESC LIMIT $4`, experimentID, before, id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +99,7 @@ func (s *Store) SamplePage(ctx context.Context, experimentID string, limit int, 
 	out := []SampleRow{}
 	for rows.Next() {
 		var r SampleRow
-		if err = rows.Scan(&r.ID, &r.CaseID, &r.ProfileID, &r.InputSHA256, &r.CreatedAt); err != nil {
+		if err = rows.Scan(&r.ID, &r.CaseID, &r.ProfileID, &r.InputSHA256, &r.RepeatIndex, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

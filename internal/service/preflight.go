@@ -4,7 +4,9 @@ import (
 	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/store"
 	"context"
+	"encoding/json"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,6 +23,7 @@ type PreflightInput struct {
 	DatasetVersionID         string   `json:"dataset_version_id" format:"uuid"`
 	ProfileIDs               []string `json:"profile_ids" minItems:"1" maxItems:"2"`
 	CaseIDs                  []string `json:"case_ids" minItems:"1" maxItems:"50"`
+	RepeatCount              int      `json:"repeat_count,omitempty" default:"1" minimum:"1" maximum:"100" doc:"One run, or at least three independent repeats; at most 100 samples per experiment."`
 	Purpose                  string   `json:"purpose,omitempty" enum:"normal,acceptance" default:"normal"`
 	AcceptanceManifestSHA256 string   `json:"acceptance_manifest_sha256,omitempty"`
 	RequireNativeTrace       bool     `json:"require_native_trace,omitempty"`
@@ -29,14 +32,15 @@ type PreflightInput struct {
 	MaxTotalCostUSD          string   `json:"max_total_cost_usd,omitempty"`
 }
 type PreflightView struct {
-	Ready       bool         `json:"ready"`
-	CheckedAt   time.Time    `json:"checked_at"`
-	Scope       []string     `json:"scope"`
-	Purpose     string       `json:"purpose"`
-	SourceKind  string       `json:"source_kind"`
-	SampleCount int          `json:"sample_count"`
-	Errors      []CheckIssue `json:"errors"`
-	Warnings    []CheckIssue `json:"warnings"`
+	Ready        bool                 `json:"ready"`
+	CheckedAt    time.Time            `json:"checked_at"`
+	Scope        []string             `json:"scope"`
+	Purpose      string               `json:"purpose"`
+	SourceKind   string               `json:"source_kind"`
+	SampleCount  int                  `json:"sample_count"`
+	RepeatPolicy *domain.RepeatPolicy `json:"repeat_policy,omitempty"`
+	Errors       []CheckIssue         `json:"errors"`
+	Warnings     []CheckIssue         `json:"warnings"`
 }
 type catalogState struct {
 	datasets     []domain.DatasetV2
@@ -95,16 +99,45 @@ func issue(code, field, id string) CheckIssue {
 }
 
 var checkMessages = map[string]string{
-	"submissions_disabled": "管理员已暂停 v2 新执行与复评；历史结果仍可查看，请联系管理员完成部署检查后启用。",
-	"dataset_unavailable":  "请选择已登记的题集版本。", "profile_unavailable": "请选择已登记且启用的配置。", "selection_limit": "请选择 1 至 50 道题和最多两个不同配置。",
+	"native_dataset_upgrade_required": "该原生题集使用旧的执行或评分配置，请重新导入 Harbor 原题。",
+
+	"native_profile_required":  "Harbor 原生题目需要已登记的真实 agent 配置。",
+	"native_network_required":  "原题 verifier 需要公共网络，请选择允许联网的配置。",
+	"native_deadline_short":    "总运行时限不足以容纳 Harbor 原题的阶段时限，请调整 worker 总预算。",
+	"evaluation_mode_required": "真实实验需要与适配器匹配的评测模式。请重新准备评测配置。",
+	"submissions_disabled":     "管理员已暂停 v2 新执行与复评；历史结果仍可查看，请联系管理员完成部署检查后启用。",
+	"dataset_unavailable":      "请选择已登记的题集版本。", "profile_unavailable": "请选择已登记且启用的配置。", "selection_limit": "请选择 1 至 50 道题和最多两个不同配置。",
 	"case_unavailable": "选择的题目不属于该题集版本。", "mixed_source_kind": "模拟配置与真实配置不能用于同一次比较。", "version_unsupported": "该配置的执行协议或 Harbor 版本尚不支持。",
 	"preparation_missing": "请管理员登记该版本的准备证据。", "template_unverified": "该模板尚未通过验证，日常运行不可用。", "template_disabled": "管理员已禁用该模板。",
 	"preparation_invalid": "准备证据与配置不匹配，请管理员重新检查。", "unattended_unverified": "该配置缺少无人值守权限验证。", "connectivity_unverified": "执行环境连通性尚未验证，请管理员检查。",
 	"worker_unavailable": "没有匹配的 worker 就绪记录。", "worker_stale": "worker 就绪记录已过期，请检查 worker。", "worker_unknown": "worker 检查尚未获得确定结果。",
 	"credentials_missing": "该配置所需凭据未在 worker 配置。", "resources_unavailable": "worker 的镜像、目录或磁盘检查未通过。", "real_runs_disabled": "本部署尚未开启真实运行。",
-	"budget_not_enforceable": "该配置不能强制执行所要求的预算。", "cost_estimated": "金额仅可估算，不能作为硬限制。", "budget_invalid": "预算必须为有效的十进制金额。", "total_budget_exceeded": "所选配置和题数的预算合计超过本次上限。",
+	"budget_not_enforceable": "该配置不能强制执行所要求的预算。", "cost_estimated": "金额仅可估算，不能作为硬限制。", "budget_invalid": "预算必须为有效的十进制金额。", "total_budget_exceeded": "全部计划运行的预算合计超过本次上限。",
 	"capability_unsupported": "该配置不支持所要求的轨迹能力。", "evaluator_unavailable": "题目引用的评分版本尚未登记或不适用于无模型验证。",
 	"acceptance_not_authorized": "验收用途必须匹配隔离部署中管理员批准的固定清单。", "preflight_not_reservation": "预检不预留资源；启动前仍会重新核查。",
+	"invalid_repeat_count": "每题每个配置可运行一次，或独立重复 3 至 100 次。",
+	"sample_limit":         "每次评测最多支持 100 个计划样本，请减少题目、配置或重复次数。",
+}
+
+func (in PreflightInput) plannedSamples() (int, string) {
+	if !domain.ValidRepeatCount(in.RepeatCount) {
+		return 0, "invalid_repeat_count"
+	}
+	n := len(in.CaseIDs) * len(in.ProfileIDs) * in.RepeatCount
+	if n > domain.MaxExperimentSamples {
+		return n, "sample_limit"
+	}
+	return n, ""
+}
+
+func repeatPolicy(count int) *domain.RepeatPolicy {
+	if count <= 1 {
+		return nil
+	}
+	return &domain.RepeatPolicy{
+		Workspace: "fresh_per_attempt", Cache: "no_shared_writable_task_cache",
+		EnqueueOrder: "repeat_case_rotating_profile", Concurrency: "shared_deployment_capacity",
+	}
 }
 
 func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, ready *domain.Readiness, now time.Time, acceptance bool) ([]CheckIssue, []CheckIssue) {
@@ -112,6 +145,9 @@ func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, re
 	add := func(code string) { errors = append(errors, issue(code, "profile_ids", p.ID)) }
 	if !p.Enabled {
 		add("profile_unavailable")
+	}
+	if p.SourceKind == "real" && !domain.EvaluationModeConfigured(p.Config) {
+		add("evaluation_mode_required")
 	}
 	if p.Config.Validate(p.SourceKind) != nil || p.Config.Versions.Harbor != "0.25.0" {
 		add("version_unsupported")
@@ -165,7 +201,10 @@ func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, re
 }
 func (s *Service) acceptanceAllowed(in PreflightInput, data catalogState) bool {
 	plan := s.AcceptanceManifest
-	if !s.AcceptanceMode || !s.RealRunsEnabled || !strings.HasPrefix(s.deployment(), "acceptance-") || plan == nil || plan.DeploymentID != s.deployment() || !domain.SHA256Pattern.MatchString(s.AcceptanceManifestSHA256) || in.AcceptanceManifestSHA256 != s.AcceptanceManifestSHA256 || plan.DatasetVersionID != in.DatasetVersionID || len(plan.Profiles) != len(in.ProfileIDs) || len(plan.CaseIDs) != len(in.CaseIDs) {
+	if !s.AcceptanceMode || !s.RealRunsEnabled || !strings.HasPrefix(s.deployment(), "acceptance-") || plan == nil ||
+		plan.DeploymentID != s.deployment() || !domain.SHA256Pattern.MatchString(s.AcceptanceManifestSHA256) ||
+		in.AcceptanceManifestSHA256 != s.AcceptanceManifestSHA256 || plan.DatasetVersionID != in.DatasetVersionID ||
+		len(plan.Profiles) != len(in.ProfileIDs) || len(plan.CaseIDs) != len(in.CaseIDs) || in.RepeatCount != plan.PlannedRepeats() {
 		return false
 	}
 	found := false
@@ -207,8 +246,18 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 	if in.Purpose == "" {
 		in.Purpose = "normal"
 	}
+	if in.RepeatCount == 0 {
+		in.RepeatCount = 1
+	}
 	out := PreflightView{CheckedAt: now, Scope: []string{"catalog_identity", "preparation_evidence", "capabilities", "budget", "worker_snapshot"}, Purpose: in.Purpose, Errors: []CheckIssue{}, Warnings: []CheckIssue{issue("preflight_not_reservation", "", "")}}
 	add := func(code, field string) { out.Errors = append(out.Errors, issue(code, field, "")) }
+	samples, code := in.plannedSamples()
+	out.SampleCount = samples
+	if code != "" {
+		add(code, "repeat_count")
+	} else {
+		out.RepeatPolicy = repeatPolicy(in.RepeatCount)
+	}
 	if len(in.ProfileIDs) < 1 || len(in.ProfileIDs) > 2 || len(in.CaseIDs) < 1 || len(in.CaseIDs) > 50 {
 		add("selection_limit", "profile_ids")
 	}
@@ -222,6 +271,9 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 		}
 	}
 	var dataset *domain.DatasetV2
+	var nativeDeadline int64
+	var nativeNetwork bool
+	var outdatedNative bool
 	for i := range data.datasets {
 		if data.datasets[i].ID == in.DatasetVersionID {
 			dataset = &data.datasets[i]
@@ -231,6 +283,22 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 		add("dataset_unavailable", "dataset_version_id")
 	} else {
 		for _, id := range in.CaseIDs {
+			inventory := dataset.Manifest.Harbor
+			if origin, ok := dataset.Members[id]; dataset.Role == domain.RegressionRole && ok {
+				for i := range data.datasets {
+					if data.datasets[i].ID == origin.TaskDatasetVersionID {
+						inventory = data.datasets[i].Manifest.Harbor
+						break
+					}
+				}
+			}
+			if inventory != nil {
+				for _, member := range inventory.Members {
+					if member.ID == id && member.State == "prepared" {
+						nativeDeadline = max(nativeDeadline, member.RequiredWallMS)
+					}
+				}
+			}
 			found := false
 			for _, c := range dataset.Manifest.Tasks {
 				if c.ID == id {
@@ -239,6 +307,18 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 					for _, e := range data.evaluators {
 						if c.VerifierRevision == e.Name+"@"+e.Revision && !e.UsesModel {
 							validEvaluator = true
+							if inventory != nil && e.Name == "harbor-native-verifier" {
+								var config struct {
+									ImageContract string `json:"image_contract"`
+								}
+								if !e.NativeHarborVerifier() || json.Unmarshal(e.Config, &config) != nil || config.ImageContract != "harbor-verifier-2" {
+									outdatedNative = true
+								}
+							}
+							if e.NativeHarborVerifier() && e.Network {
+								nativeNetwork = true
+								nativeDeadline = max(nativeDeadline, e.TimeoutMS)
+							}
 						}
 					}
 					if !validEvaluator {
@@ -247,7 +327,20 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 				}
 			}
 			if !found {
-				add("case_unavailable", "case_ids")
+				blocked := ""
+				if dataset.Manifest.Harbor != nil {
+					for _, member := range dataset.Manifest.Harbor.Members {
+						if member.ID == id && member.State == "blocked" {
+							blocked = member.Reason
+							break
+						}
+					}
+				}
+				if blocked != "" {
+					out.Errors = append(out.Errors, CheckIssue{Code: "case_blocked", Field: "case_ids", Message: id + " · " + blocked})
+				} else {
+					add("case_unavailable", "case_ids")
+				}
 			}
 		}
 	}
@@ -267,6 +360,15 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 			add("profile_unavailable", "profile_ids")
 			continue
 		}
+		if dataset != nil && dataset.Manifest.Harbor != nil && p.SourceKind != "real" {
+			add("native_profile_required", "profile_ids")
+		}
+		if nativeNetwork && !p.Config.Network {
+			out.Errors = append(out.Errors, issue("native_network_required", "profile_ids", id))
+		}
+		if nativeDeadline > p.Config.Budget.HardMS {
+			out.Errors = append(out.Errors, issue("native_deadline_short", "budget", id))
+		}
 		if out.SourceKind == "" {
 			out.SourceKind = p.SourceKind
 		} else if out.SourceKind != p.SourceKind {
@@ -277,10 +379,16 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 		out.Errors = append(out.Errors, errs...)
 		out.Warnings = append(out.Warnings, warnings...)
 		if prep != nil && dataset != nil {
-			bound := false
-			for _, hash := range prep.Evidence.DatasetManifestSHA256s {
-				if hash == dataset.ManifestSHA256 {
-					bound = true
+			hashes := prep.Evidence.DatasetManifestSHA256s
+			bound := slices.Contains(hashes, dataset.ManifestSHA256)
+			if !bound && dataset.Role == domain.RegressionRole {
+				bound = len(in.CaseIDs) > 0
+				for _, caseID := range in.CaseIDs {
+					member, ok := dataset.Members[caseID]
+					if !ok || !slices.Contains(hashes, member.TaskManifestSHA256) {
+						bound = false
+						break
+					}
 				}
 			}
 			if !bound {
@@ -300,18 +408,20 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 			total.Add(total, cost)
 		}
 	}
+	if outdatedNative {
+		add("native_dataset_upgrade_required", "case_ids")
+	}
 	if in.MaxTotalCostUSD != "" {
 		cap, ok := budgetAmount(in.MaxTotalCostUSD)
 		if !ok {
 			add("budget_invalid", "max_total_cost_usd")
-		} else {
-			total.Mul(total, new(big.Rat).SetInt64(int64(len(in.CaseIDs))))
+		} else if code == "" {
+			total.Mul(total, new(big.Rat).SetInt64(int64(len(in.CaseIDs)*in.RepeatCount)))
 			if total.Cmp(cap) > 0 {
 				add("total_budget_exceeded", "max_total_cost_usd")
 			}
 		}
 	}
-	out.SampleCount = len(in.CaseIDs) * len(in.ProfileIDs)
 	out.Ready = len(out.Errors) == 0
 	return out
 }
