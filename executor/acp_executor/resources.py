@@ -91,7 +91,7 @@ def check_resource(owner: Owner, plan: dict, kind: str, resource: dict) -> None:
         raise OwnershipError("resource ownership mismatch")
     if resource.get("Name", "").lstrip("/") != resource_name(plan, kind):
         raise OwnershipError("resource name mismatch")
-    if role != "supervisor":
+    if role in {"agent", "verifier"}:
         if labels.get("com.docker.compose.project") != owner.project(role):
             raise OwnershipError("compose project mismatch")
         if kind == "container" and labels.get("com.docker.compose.service") != "main":
@@ -107,12 +107,29 @@ def check_resource(owner: Owner, plan: dict, kind: str, resource: dict) -> None:
         if actual != expected:
             raise OwnershipError("resource mounts mismatch")
         config = resource["HostConfig"]
-        if (resource["Config"]["User"] != "10001:10001" or config["Privileged"]
+        expected_user = plan.get("user", "10001:10001") if role == "tools" else "10001:10001"
+        if (resource["Config"]["User"] != expected_user or config["Privileged"]
                 or config["NanoCpus"] != plan["nano_cpus"]
                 or config["Memory"] != plan["memory_bytes"]
-                or config["PidsLimit"] != plan["pids_limit"]):
+                or (plan["pids_limit"] is not None and config["PidsLimit"] != plan["pids_limit"])):
             raise OwnershipError("resource user or independent limits mismatch")
-        if role != "supervisor":
+        if role == "tools":
+            from acp_executor.native_tool_container import ARGUMENTS, ENTRYPOINT
+            guest = resource["Config"]
+            network = plan.get("task_network", "none")
+            attached = set(resource["NetworkSettings"]["Networks"])
+            if (config["NetworkMode"] != network or attached - {network} or (resource["State"]["Running"] and not attached)
+                    or not config["ReadonlyRootfs"] or config.get("CapDrop") != ["ALL"] or config.get("CapAdd")
+                    or config.get("PidMode") or config.get("IpcMode") not in {"private", ""}
+                    or config.get("Devices") or config.get("DeviceRequests") or config.get("PortBindings")
+                    or config.get("VolumesFrom") or config.get("Binds") or config.get("Tmpfs")
+                    or len(actual) != len(resource["Mounts"]) or config.get("MemorySwap") != plan["memory_bytes"]
+                    or config.get("RestartPolicy", {}).get("Name") not in {"no", ""}
+                    or not config.get("Init") or config.get("SecurityOpt") != ["no-new-privileges:true"]
+                    or guest["Entrypoint"] != [ENTRYPOINT] or guest["Cmd"] != ARGUMENTS
+                    or guest["WorkingDir"] != plan["mounts"][0]["target"]):
+                raise OwnershipError("native command isolation differs")
+        if role in {"agent", "verifier"}:
             if config["NetworkMode"] in {"host", "container"}:
                 raise OwnershipError("unexpected network mode")
             networks = resource["NetworkSettings"]["Networks"]
@@ -122,6 +139,10 @@ def check_resource(owner: Owner, plan: dict, kind: str, resource: dict) -> None:
                 raise OwnershipError("unexpected child network")
     if kind == "network" and resource.get("Internal") != plan.get("network_internal", True):
         raise OwnershipError("network policy differs from frozen role")
+    if kind == "network" and plan.get("subnet"):
+        networks = resource.get("IPAM", {}).get("Config") or []
+        if [row.get("Subnet") for row in networks] != [plan["subnet"]]:
+            raise OwnershipError("network subnet differs from the worker lease")
 
 
 def inventory(docker: Docker, owner: Owner, plans: list[dict], *, scan_owner: bool = True,
@@ -140,7 +161,7 @@ def inventory(docker: Docker, owner: Owner, plans: list[dict], *, scan_owner: bo
                 obj = docker.inspect(kind, resource_name(plan, kind))
                 if obj:
                     ids.add(obj.get("Id", obj["Name"]))
-            if plan["role"] != "supervisor":
+            if plan["role"] in {"agent", "verifier"}:
                 ids.update(docker.listed(kind, {"com.docker.compose.project":
                                                 owner.project(plan["role"])}))
         for resource_id in sorted(ids):
@@ -193,7 +214,7 @@ def unresolved(plans: list[dict], rows: list[dict]) -> list[str]:
             pending.append(plan["role"] + ".create")
         if plan["start"] == "unknown":
             started_at = owned.get("container", {}).get("State", {}).get("StartedAt", "")
-            if not started_at or started_at.startswith("0001-"):
+            if not started_at or started_at.startswith("0001-") or started_at == plan.get("previous_start"):
                 pending.append(plan["role"] + ".start")
     return pending
 

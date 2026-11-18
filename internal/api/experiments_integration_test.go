@@ -667,7 +667,7 @@ func TestExperimentPreparedAndRealGates(t *testing.T) {
 				if kind == "patchloop" || kind == "missing-mode" {
 					c.Profiles[0].Config.AgentKind = "patchloop"
 					c.Profiles[0].Config.PermissionMode = "sandboxed_benchmark_v1"
-					c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.1.0", Adapter: "acp-patchloop-eval-a8ccc0667471-3"}
+					c.Profiles[0].Config.Versions = domain.Versions{Harbor: "0.25.0", Agent: "0.1.0", Adapter: "acp-patchloop-eval-a8ccc0667471-5"}
 					if kind == "missing-mode" {
 						c.Profiles[0].Config.PermissionMode = "autonomous"
 					}

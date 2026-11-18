@@ -54,16 +54,18 @@ class ImageBuilder:
                 raise ValueError("unsupported native image")
             workspace = workspace_path(env.workdir or original["Config"]["WorkingDir"])
             default_user = image_user(original["Config"].get("User") or "0")
+            agent_user = default_user if task.config.agent.user is None else image_user(str(task.config.agent.user))
             # Existing evaluation-tools images may contain the older adapter
             # with a fixed /workspace/repo path. Keep the pinned upstream runtime.
-            for adapter in ("patchloop_eval.py", "task_runtime.py", "patchloop_tool.py"):
+            for adapter in ("patchloop_eval.py", "task_runtime.py", "patchloop_tool.py", "native_command.py", "native_paths.py"):
                 shutil.copyfile(ROOT / "executor/acp_executor" / adapter, Path(tmp) / adapter)
             shutil.copyfile(ROOT / "executor/patchloop-eval.lock.json", Path(tmp) / "patchloop-eval.lock.json")
             shutil.copyfile(ROOT / "runner/acp_runner/process.py", Path(tmp) / "process.py")
             docker("build", "--iidfile", iid, "-f", ROOT / "docker/native-task.Dockerfile",
                    "--build-arg", "AGENT_TOOLS=" + self.tools, "--build-arg", "TASK_IMAGE=" + alias(original),
                    "--build-arg", "WORKSPACE=" + workspace, "--build-arg", "SOURCE_SHA=" + source_hash,
-                   "--build-arg", "NATIVE_USER=" + default_user, "--build-arg", "NATIVE_RUNTIME=" + IMAGE_CONTRACT,
+                   "--build-arg", "NATIVE_USER=" + default_user, "--build-arg", "NATIVE_AGENT_USER=" + agent_user,
+                   "--build-arg", "NATIVE_RUNTIME=" + IMAGE_CONTRACT,
                    "--build-arg", "CODEX_VERSION=" + self.version, "--build-arg", "PATCHLOOP_SOURCE=" + PATCHLOOP_SOURCE, tmp)
             return {"source_sha256": source_hash, "image": fixed_image(iid.read_text().strip()), "workspace": workspace,
                     "default_user": default_user, "runtime": IMAGE_CONTRACT}

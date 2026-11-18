@@ -70,6 +70,16 @@ def test_start_response_requires_positive_start_evidence():
     assert unresolved([plan], rows) == []
 
 
+def test_restarted_tool_needs_a_new_daemon_start_observation():
+    previous = "2026-11-17T01:02:03Z"
+    plan = {"role": "tools", "create": "completed", "start": "unknown", "previous_start": previous}
+    state = {"StartedAt": previous}
+    rows = [{"kind": "container", "role": "tools", "inspect": {"State": state}}]
+    assert unresolved([plan], rows) == ["tools.start"]
+    state["StartedAt"] = "2026-11-17T01:03:04Z"
+    assert unresolved([plan], rows) == []
+
+
 def test_valid_result_survives_dead_supervisor_and_rejects_mutation(tmp_path):
     owner = Owner("test", "attempt", "a" * 32, "b" * 64)
     (tmp_path / "harbor").mkdir()

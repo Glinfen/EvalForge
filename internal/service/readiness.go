@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -24,6 +26,23 @@ type WorkerReadinessProbe struct {
 	DataRoot            string
 	MinFreeDiskBytes    uint64
 	CredentialAllowlist map[string]bool
+	localImageIDs       map[string]bool
+}
+
+// Keep the positive local-ID inventory for this scan only. Registry digest
+// references and IDs absent from the listing still go through Docker inspect.
+func (p WorkerReadinessProbe) forScan(ctx context.Context) ReadinessProbe {
+	if p.CLI == nil {
+		p.CLI = runner.DockerCLI{}
+	}
+	out, err := p.CLI.Run(ctx, nil, "image", "ls", "--all", "--no-trunc", "--quiet")
+	if err == nil {
+		p.localImageIDs = map[string]bool{}
+		for _, id := range strings.Fields(string(out)) {
+			p.localImageIDs[id] = true
+		}
+	}
+	return p
 }
 
 func (p WorkerReadinessProbe) HasCredential(reference string) bool {
@@ -63,11 +82,20 @@ func (p WorkerReadinessProbe) CheckResources(ctx context.Context, images []strin
 	if cli == nil {
 		cli = runner.DockerCLI{}
 	}
+	var inspect []string
 	for _, image := range images {
 		if !domain.ImagePattern.MatchString(image) {
 			return "not_ready", []string{"image_unavailable"}
 		}
-		if _, err = cli.Run(ctx, nil, "image", "inspect", "--format", "{{.Id}}", image); err != nil {
+		if !p.localImageIDs[image] {
+			inspect = append(inspect, image)
+		}
+	}
+	// One Docker CLI startup per image can exhaust the refresh window before
+	// the second agent is visited. Docker fails the batch if any image is absent.
+	for group := range slices.Chunk(inspect, 64) {
+		args := append([]string{"image", "inspect", "--format", "{{.Id}}", "--"}, group...)
+		if _, err = cli.Run(ctx, nil, args...); err != nil {
 			return "not_ready", []string{"image_unavailable"}
 		}
 	}
@@ -126,6 +154,11 @@ func (s *Service) RefreshReadiness(ctx context.Context, probe ReadinessProbe) er
 	data, err := s.loadCatalog(ctx)
 	if err != nil {
 		return err
+	}
+	if p, ok := probe.(interface {
+		forScan(context.Context) ReadinessProbe
+	}); ok {
+		probe = p.forScan(ctx)
 	}
 	st := store.New(s.Pool)
 	for _, p := range data.profiles {

@@ -12,9 +12,10 @@ import tempfile
 import time
 
 PATCHLOOP_SOURCE = "9b0db124ab795541db358fa4427d2fee52f5dd0627afa26c3fdf41470d81fe75"
-MAIN_EVAL_ADAPTER = "acp-patchloop-eval-a8ccc0667471-3"
+MAIN_EVAL_ADAPTER = "acp-patchloop-eval-a8ccc0667471-5"
 EVALUATION_ADAPTERS = {"acp-patchloop-eval-1", "acp-patchloop-eval-a8ccc0667471-1",
-                       "acp-patchloop-eval-a8ccc0667471-2", MAIN_EVAL_ADAPTER}
+                       "acp-patchloop-eval-a8ccc0667471-2", "acp-patchloop-eval-a8ccc0667471-3",
+                       "acp-patchloop-eval-a8ccc0667471-4", MAIN_EVAL_ADAPTER}
 IGNORED = {".git", ".patchloop", ".pytest_cache", "__pycache__", ".venv"}
 
 

@@ -208,7 +208,8 @@ def test_native_directory_registry_install_and_trial(tmp_path, monkeypatch):
         assert trial.agent_timeout_sec == (3000 if case["id"] == "alpha" else None)
         assert trial.verifier_timeout_sec == (600 if case["id"] == "alpha" else 7)
         assert trial.task.config.verifier.user == "0"
-        assert trial.task.config.agent.user == "10001:10001"
+        assert trial.task.config.agent.user == "0"
+        assert trial.agent_environment.acp_plan["pids_limit"] is None
         assert trial.agent_environment.default_user == "0"
         assert trial.task.instruction.strip() == case["instruction"]
         assert trial.agent_environment.acp_policy["workspace"] == "/testbed"

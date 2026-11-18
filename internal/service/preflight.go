@@ -311,7 +311,7 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 								var config struct {
 									ImageContract string `json:"image_contract"`
 								}
-								if !e.NativeHarborVerifier() || json.Unmarshal(e.Config, &config) != nil || config.ImageContract != "harbor-verifier-2" {
+								if !e.NativeHarborVerifier() || json.Unmarshal(e.Config, &config) != nil || config.ImageContract != "harbor-verifier-4" {
 									outdatedNative = true
 								}
 							}

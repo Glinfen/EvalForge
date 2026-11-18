@@ -6,11 +6,12 @@ USER root
 ARG WORKSPACE
 ARG SOURCE_SHA
 ARG NATIVE_USER
+ARG NATIVE_AGENT_USER
 ARG NATIVE_RUNTIME
 ARG CODEX_VERSION
 ARG PATCHLOOP_SOURCE
 COPY --from=tools /opt/acp /opt/acp
-COPY patchloop_eval.py task_runtime.py patchloop_tool.py /opt/acp/
+COPY patchloop_eval.py task_runtime.py patchloop_tool.py native_command.py native_paths.py /opt/acp/
 COPY patchloop-eval.lock.json /opt/acp/patchloop-eval/lock.json
 COPY process.py /opt/acp/venv/lib/python3.12/site-packages/acp_runner/process.py
 COPY --from=tools /usr/local/bin/python3.12 /opt/acp/python/bin/python3.12
@@ -25,6 +26,8 @@ RUN set -eu; test "$(realpath "$WORKSPACE")" = "$WORKSPACE"; test -d "$WORKSPACE
     if test -d "$WORKSPACE/.git"; then git config --system --add safe.directory "$WORKSPACE"; fi; \
     chgrp -R 10001 "$WORKSPACE"; chmod -R g+rwX "$WORKSPACE"; \
     chown -R 10001:10001 /logs /installed-agent /tmp/acp-home
+RUN /opt/acp/venv/bin/python -I -S /opt/acp/native_paths.py seed-gradle && \
+    chown -R "$NATIVE_AGENT_USER" /tmp/acp-home /installed-agent
 LABEL acp.native_source="${SOURCE_SHA}" acp.native_runtime="${NATIVE_RUNTIME}" acp.native_user="${NATIVE_USER}" acp.patchloop_source="${PATCHLOOP_SOURCE}" acp.codex_version="${CODEX_VERSION}"
 WORKDIR ${WORKSPACE}
 USER 10001:10001

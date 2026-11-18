@@ -1,7 +1,7 @@
 {
   "agents": {
     "codex": "acp-codex-swe-rebench-0.169.0-1",
-    "patchloop": "acp-patchloop-eval-a8ccc0667471-3"
+    "patchloop": "acp-patchloop-eval-a8ccc0667471-5"
   },
   "evaluation_modes": {"codex": "codex_exec", "patchloop": "sandboxed_benchmark_v1"},
   "config": {

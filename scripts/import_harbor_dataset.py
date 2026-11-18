@@ -107,8 +107,7 @@ def unsupported(task):
         return "unsupported_environment"
     if (not literal_task_env(env.env) or not literal_task_env(verifier.env)
             or env.network_mode.value != "public" or env.allowed_hosts
-            or any(p.network_mode not in (None, "public") or p.allowed_hosts for p in (cfg.agent, verifier))
-            or cfg.agent.user not in (None, 10001, "10001", "10001:10001")):
+            or any(p.network_mode not in (None, "public") or p.allowed_hosts for p in (cfg.agent, verifier))):
         return "unsupported_policy"
     try:
         resource_limits(env.cpus if env.cpus is not None else 1, env.memory_mb if env.memory_mb is not None else 2048)
@@ -187,16 +186,17 @@ def prepare_case(key, cached, row, lock, images, builder, output, *, binary_rewa
         (dest / "environment").mkdir()
         (dest / "environment/Dockerfile").write_bytes(b"# Immutable prebuilt image\n")
     cfg.environment.docker_image = image
+    # The wrapped image has a service UID. Harbor scopes each task phase to
+    # the user selected by the original task or its unwrapped image.
     if cfg.agent.user is None:
-        cfg.agent.user = "10001:10001"
-    # The agent container is owned by the worker UID. Harbor must still exec
-    # the verifier as the task's user or, when omitted, the original image USER.
+        cfg.agent.user = default_user
+    agent_user = image_user(str(cfg.agent.user))
     if cfg.verifier.user is None:
         cfg.verifier.user = default_user
     (dest / "task.toml").write_bytes(cfg.model_dump_toml().encode())
     native = {"source_sha256": source_hash, "workspace": workspace, "verifier_mode": mode,
               "reward_mapping": HARBOR_REWARDS, "pass_mapping": "binary_reward_v1" if binary_reward else "none",
-              "default_user": default_user, "image_contract": IMAGE_CONTRACT,
+              "default_user": default_user, "agent_user": agent_user, "image_contract": IMAGE_CONTRACT,
               "executable_inputs": sorted(p.relative_to(dest).as_posix() for folder in ("environment", "tests")
                                           for p in (dest / folder).rglob("*") if p.is_file() and p.stat().st_mode & 0o111),
               "cpus": cfg.environment.cpus or 1, "memory_mb": cfg.environment.memory_mb or 2048}

@@ -44,11 +44,14 @@ def sandbox_for(manifest, scratch, native):
             return {**toolchain, "PATH": os.environ["PATH"], "HOME": str(scratch), "TMPDIR": str(scratch),
                     "LC_ALL": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "GIT_OPTIONAL_LOCKS": "0"}
 
+        def tool_argv(self, command, timeout):
+            if native:
+                return [sys.executable, "-I", "-S", str(TOOLS / "native_command.py"), "client", str(timeout), *command]
+            return [sys.executable, "-I", str(TOOLS / "patchloop_tool.py"), self.command_root, str(scratch), "fixture", *command]
+
         def execute(self, command, repository, **kwargs):
             self.prepare_general_execution(repository)
-            argv = [sys.executable, "-I", str(TOOLS / "patchloop_tool.py"), self.command_root, str(scratch),
-                    "native" if native else "fixture"]
-            return super().execute([*argv, *command], repository, **kwargs)
+            return super().execute(self.tool_argv(command, kwargs["timeout_seconds"]), repository, **kwargs)
     return EvaluationSandbox(manifest)
 
 
@@ -71,9 +74,8 @@ def probe(request, directory):
         raise ValueError("evaluation workspace differs")
     sandbox.prepare_general_execution(repository)
     # Exercise both kernel policies without a provider or a pending approval.
-    subprocess.run([sys.executable, "-I", str(TOOLS / "patchloop_tool.py"), str(repository), str(scratch),
-                    "native" if native else "fixture", "/usr/bin/true"],
-                   cwd=repository, env=sandbox._environment(), timeout=8, check=True)
+    subprocess.run(sandbox.tool_argv(["/usr/bin/true"], 15), cwd=repository,
+                   env=sandbox._environment(), timeout=18, check=True)
     return sandbox
 
 
@@ -113,12 +115,14 @@ def run(request, provider_path, directory):
     execution = TaskExecutionConfig.for_new_task(provider=binding, sandbox_backend="managed",
         sandbox_image=sandbox.config.image, allowed_permissions=["read", "write", "execute"],
         command_execution_policy="sandboxed_argv_v1", tool_contract_version="recovery_v1")
-    limits = {"max_seconds": request["agent_timeout_sec"], "max_cost_usd": config["budget"]["max_cost_usd"]}
     if recipe.get("kind") == "harbor-native":
         from harbor_worker import worker_budget
-        budget = worker_budget({"patchloop_budget_overrides": limits})
+        # Native tasks inherit the benchmark driver's limits. The profile's USD
+        # estimate is used by submission preflight, just as it is for Codex.
+        budget = worker_budget({"patchloop_budget_overrides": {"max_seconds": request["agent_timeout_sec"]}})
     else:
-        budget = TaskBudget.for_new_task(max_steps=recipe["max_steps"], **limits)
+        budget = TaskBudget.for_new_task(max_steps=recipe["max_steps"], max_seconds=request["agent_timeout_sec"],
+                                         max_cost_usd=config["budget"]["max_cost_usd"])
     session = services.session.create(str(repository))
     task = services.session.start_task(session.id, request["instruction"], budget=budget, execution=execution)
     (directory / "identity.json").write_text(json.dumps({"session_id": session.id, "task_id": task.id}), encoding="utf-8")
@@ -172,6 +176,20 @@ def run(request, provider_path, directory):
     runtime = AgentRuntime(provider, gateway, trace, services.store, provider_event_observer=observe)
     result = drive_benchmark_runtime(runtime, task, gateway, services.store, trace,
                                      benchmark_approval=config["permission_mode"], authorized_sandbox=sandbox)
+    # The upstream driver has already handled every eligible sandbox command.
+    # A remaining request requires a human. Give the model the upstream denial
+    # observation so it can try another action within the same Harbor deadline.
+    denied = set()
+    while recipe.get("kind") == "harbor-native" and result.runtime_condition.value == "waiting_for_approval":
+        pending = [a for a in services.approval.list(task.id) if a.status.value == "pending"]
+        if not pending or any(a.id in denied for a in pending):
+            raise RuntimeError("unattended approval state could not be reconciled")
+        for approval in pending:
+            services.approval.decide_current(approval.id, approved=False, source="benchmark:unattended",
+                                             reason="Action requires a human grant outside this benchmark")
+            denied.add(approval.id)
+        result = drive_benchmark_runtime(runtime, task, gateway, services.store, trace, resume=True,
+                                         benchmark_approval=config["permission_mode"], authorized_sandbox=sandbox)
     terminal = {"version": "1.0", "type": "result", "data": {"session_id": session.id,
                 "outcome": result.outcome.value, "runtime_condition": result.runtime_condition.value}}
     pending = directory / "outcome.pending"

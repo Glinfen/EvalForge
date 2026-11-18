@@ -54,7 +54,7 @@ func (s *Store) SealOwnerV2(ctx context.Context, owner domain.Owner) error {
 }
 func (s *Store) ObserveExecutionV2(ctx context.Context, e runner.ExecutionV2, o runner.ObservationV2) error {
 	for _, r := range o.Resources {
-		if r.Key == "" || r.ID == "" || !domain.OneOf(r.Kind, "container", "network", "volume") || !domain.OneOf(r.Role, "supervisor", "agent", "verifier") || !domain.OneOf(r.State, "created", "stopped") {
+		if r.Key == "" || r.ID == "" || !domain.OneOf(r.Kind, "container", "network", "volume") || !domain.OneOf(r.Role, "supervisor", "agent", "verifier", "tools") || !domain.OneOf(r.State, "created", "stopped") {
 			return errors.New("invalid resource observation")
 		}
 		labels, _ := json.Marshal(r.Labels)

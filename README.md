@@ -2,6 +2,12 @@
 
 Agent Control Plane 用 Go、PostgreSQL 和 River 管理 coding agent 的任务提交、执行恢复、证据采集与评测。API 和浏览器工作台使用同一套数据，worker 通过 Docker 运行固定版本的 agent 与 verifier。
 
+## v0.3 发布说明
+
+2026-11-18。v0.3 支持导入 Harbor 原生题目、重复实验和回归题集。Harbor 按题目配置执行 agent 和 verifier，worker 为并发执行分配子网，PatchLoop 在评测模式下自动处理命令授权。数据库使用 schema 16。
+
+Codex 和 PatchLoop 在同一组 30 道 SWE-rebench 题上各运行一轮，模型为 `deepseek-flash`，推理档位为 `high`。两组共用的实际并发峰值为 30，这批题的 agent 和 verifier 时限各为 50 分钟。Harbor 初评中，Codex 通过 14/30 题，PatchLoop 通过 13/30 题。PatchLoop 有两题在 verifier 启动前遇到 Docker 错误。双方都获得评分的 28 题中，各通过 13 题。
+
 ## v0.2-A 发布说明
 
 2026-11-15 发布。v0.2-A 保留 v1 任务接口，新增 v2 实验工作台、Codex 和 PatchLoop 的 Harbor 执行、ATIF v1.7/v1.8 轨迹、不可变评分、独立回放和按执行归属的费用报告。该发行版对应 schema 14。[当前迁移要求与回退](#迁移窗口与回退)
@@ -314,9 +320,11 @@ docker compose run --rm -v "$PWD/build/native-ready/catalog.json:/inputs/catalog
 Codex 的默认评测使用 Harbor 0.25.0 原生适配器、CLI 0.169.0 和历史 SWE-rebench 无人值守修复指令。适配器 `acp-codex-swe-rebench-0.169.0-1` 禁用网页搜索，保留生产代码修改和已有测试运行规则。历史快照中的 `acp-codex-1` 对应 CLI 0.157.1。PatchLoop 的包版本为 0.1.0，profile 的 `versions.adapter` 同时标识执行方式和源码版本。[Codex 评测指令](executor/acp_executor/codex-swe-rebench.md)
 
 - `acp-patchloop-9b0db124ab79-1` 运行公开 CLI。需要人工审批时以 `approval_required` 收尾，保存事件、会话及退出原因。
-- 真实实验必须在冻结的 profile 中显式设置 `permission_mode`。Codex 使用 `codex_exec`，PatchLoop 使用 `sandboxed_benchmark_v1` 和适配器 `acp-patchloop-eval-a8ccc0667471-3`。普通提交、验收提交及新尝试复用同一预检，缺少匹配模式时返回 `evaluation_mode_required`。升级原生题目时重新生成带 `harbor-verifier-2` 标记的镜像绑定。旧配置仍可查询和处理历史证据。
-- 原生题目保留 Harbor 的预构建镜像启动文件、可执行辅助脚本、初始轨迹、健康检查、主服务产物收集和原题 reward。独立 verifier 可使用 `/logs/artifacts` 和题目声明的产物目标。PatchLoop 的命令可以写题目工作区和 `/tmp`。命令沙箱会拒绝创建 socket、运行 `chmod` 和读取 `/root` 的缓存，这会影响依赖本地服务、修改执行位或依赖 root 缓存的项目。独立 verifier 使用原题的网络和执行环境。
-- PatchLoop 使用提交 `a8ccc0667471624a7787b82e26615d6b8e05a360` 的评测驱动、原生题目工具策略和步数预算。Harbor 核实运行容器、镜像和工作区后，符合条件的命令使用一次性沙箱授权。每次授权记录在 `/logs/agent/benchmark-approvals.jsonl`。[适配器](executor/acp_executor/patchloop_eval.py) · [提交与包指纹](executor/patchloop-eval.lock.json)
+- 真实实验在冻结的 profile 中指定 `permission_mode`。Codex 使用 `codex_exec`，PatchLoop 使用 `sandboxed_benchmark_v1` 和适配器 `acp-patchloop-eval-a8ccc0667471-5`。提交和重试都会检查评测模式。当前原生题集的镜像契约是 `harbor-verifier-4`。
+- Harbor 使用原题指定的阶段用户、CPU、内存、超时、健康检查、产物和 verifier。原生 PatchLoop 的命令使用同一道题的镜像、工作区和网络，支持本地 socket、修改可执行位和已预热的 Gradle 依赖。工具容器仅挂载工作区及自己的临时卷，模型凭据由评测进程使用。
+- PatchLoop 沿用固定上游驱动的 300 步、128,000 上下文 token 和原题 agent 时限。profile 中的美元金额用于提交费用估算。符合上游策略的命令使用一次性授权并写入 `/logs/agent/benchmark-approvals.jsonl`。需要人工批准的动作会收到拒绝结果，模型可以在同一任务内继续。[适配器](executor/acp_executor/patchloop_eval.py) · [提交与包指纹](executor/patchloop-eval.lock.json)
+
+高并发部署可在 `$ACP_DATA_ROOT/$ACP_DEPLOYMENT_ID/network-pool.json` 写入 `{"cidr":"10.237.144.0/20"}`。管理员应先核对该地址段与本机路由及已有 Docker 网络。worker 为每个执行分配一个 /27，agent 和独立 verifier 各用一个 /28。相同执行恢复时沿用分配，确认 Docker 资源删除后归还地址。
 
 评测达到 agent 时限时，父进程先停止模型和工具，再从 PatchLoop 的会话数据库封存已完成的响应、工具结果及在途请求的 ID。缺失的响应在轨迹中保持缺失。评测代理可用请求头 `X-Client-Request-Id` 关联每次物理请求。取得完整用量回执后，`python -m acp_executor.patchloop_receipts <attempt 所有者目录>` 从标准输入读取回执、原始轨迹哈希、执行起止时间、冻结单价及汇率，生成供现有导入器读取的新 revision。原始轨迹和费用报告可继续按原哈希复核。[回执绑定](executor/acp_executor/patchloop_receipts.py)
 

@@ -17,7 +17,8 @@ from harbor.environments.docker.compose_env import merge_compose_env
 from acp_executor import HARBOR_VERSION
 from acp_executor.evidence import atomic_json, barrier, claim, event
 from acp_executor.identity import Owner, fixed_image
-from acp_executor.native import dataset_verifier, literal_task_env, resource_limits, workspace_path
+from acp_executor.network_pool import assigned_subnet
+from acp_executor.native import IMAGE_CONTRACT, dataset_verifier, literal_task_env, resource_limits, workspace_path
 from acp_executor.resources import Docker, OwnershipError, check_resource, inventory
 
 
@@ -66,6 +67,12 @@ class HarborEnvironment(DockerEnvironment):
         if native:
             cpus, memory = resource_limits(native["cpus"], native["memory_mb"])
         self.acp_agent_env = {}
+        current_native = dataset_verifier(native) and native.get("image_contract") == IMAGE_CONTRACT
+        self.acp_agent_user = native.get("agent_user", native["default_user"]) if current_native else "10001:10001"
+        if current_native:
+            pids = None  # Docker's host policy applies to the original task.
+        self.acp_tool_checkout = bool(current_native and self.acp_role == "agent" and acp_policy["agent_kind"] == "patchloop")
+        checkout_mount = native["workspace"] if self.acp_tool_checkout else "/scratch"
         internal = not (real and acp_policy["network"] and (self.acp_role == "agent" or dataset_verifier(native)))
         kwargs.update(override_cpus=cpus, override_memory_mb=memory, auto_mounting=True)
         project = self.acp_owner.project(self.acp_role)
@@ -92,26 +99,31 @@ class HarborEnvironment(DockerEnvironment):
                       "volume": f"{project}-scratch"},
             "image": config.docker_image, "image_id": None,
             "mounts": mounts + [{"type": "volume", "source": f"{project}-scratch",
-                                  "target": "/scratch"}],
+                                  "target": checkout_mount}],
             "nano_cpus": int(cpus * 1_000_000_000), "memory_bytes": memory * 1024 * 1024, "pids_limit": pids,
             "network_internal": internal,
             "create": "not_requested", "start": "not_requested",
         }
         labels = self.acp_owner.labels(self.acp_role)
+        network = {"name": self.acp_plan["names"]["network"], "internal": internal, "labels": labels}
+        subnet = assigned_subnet(self.acp_shared.parent, self.acp_role)
+        if subnet:
+            self.acp_plan["subnet"] = subnet
+            network["ipam"] = {"config": [{"subnet": subnet}]}
         self.acp_overlay = self.acp_shared / "compose" / f"{self.acp_role}.json"
         atomic_json(self.acp_overlay, {
             "services": {"main": {
                 "container_name": self.acp_plan["names"]["container"], "labels": labels,
                 "user": "10001:10001", "cpus": cpus, "mem_limit": f"{memory}m",
-                "memswap_limit": f"{memory}m", "pids_limit": pids, "init": True,
+                "memswap_limit": f"{memory}m", **({"pids_limit": pids} if pids is not None else {}), "init": True,
                 "security_opt": ["no-new-privileges:true"], "restart": "no",
                 "pull_policy": "never", "working_dir": acp_policy["workspace"] if real else "/tmp",
                 **({"environment": {"CODEX_HOME": "/installed-agent/codex-home"}}
                    if real and not dataset_verifier(native) and self.acp_role == "agent" and acp_policy["agent_kind"] == "codex" else {}),
-                "volumes": [{"type": "volume", "source": "scratch", "target": "/scratch"}],
+                "volumes": [{"type": "volume", "source": "scratch", "target": checkout_mount}],
                 "networks": ["default"],
             }},
-            "networks": {"default": {"name": f"{project}-net", "internal": internal, "labels": labels}},
+            "networks": {"default": network},
             "volumes": {"scratch": {"name": f"{project}-scratch", "labels": labels}},
         })
         self.acp_intent = self.acp_shared / "intents" / f"{self.acp_role}.json"
@@ -167,8 +179,19 @@ class HarborEnvironment(DockerEnvironment):
         atomic_json(self.acp_intent, self.acp_plan)
         event(self.acp_shared, self.acp_role, "environment_planned", plan=self.acp_plan)
         await super().start(force_build=False)
+        if self.acp_policy and self.acp_role == "agent" and (self.acp_policy.get("native") or {}).get("image_contract") == IMAGE_CONTRACT:
+            import shlex
+            # Executed on the private copy, before any submitted agent command.
+            workspace = self.acp_policy["workspace"]
+            init = await self.exec(shlex.join(["/opt/acp/venv/bin/python", "-I", "-S", "/opt/acp/native_paths.py",
+                                               "own-tracked", workspace, self.acp_agent_user]), user="root")
+            if init.return_code:
+                raise ValueError("could not prepare the native checkout ownership")
+            cache = await self.exec("test -f /opt/acp/gradle-cache-prepared")
+            if cache.return_code == 0:
+                self.acp_agent_env["GRADLE_USER_HOME"] = "/tmp/acp-home/gradle"
         if self.acp_policy and self.acp_role == "agent" and self.acp_policy["agent_kind"] == "codex":
-            with self.with_default_user("10001:10001"), self.scoped_exec_env({}):
+            with self.with_default_user(self.acp_agent_user), self.scoped_exec_env({}):
                 await self._check_codex(CODEX_BINARY_DIGESTS[codex_version])
 
     async def _check_codex(self, expected_digest):

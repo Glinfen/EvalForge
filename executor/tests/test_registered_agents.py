@@ -104,7 +104,7 @@ def test_main_evaluation_profile_selects_registered_agent(tmp_path, monkeypatch,
     assert trial.agent.model_name == "deepseek-flash"
     assert trial.agent.override_timeout_sec is None
     if kind == "patchloop":
-        assert isinstance(agent, PatchLoop) and agent.config["versions"]["adapter"] == "acp-patchloop-eval-a8ccc0667471-3"
+        assert isinstance(agent, PatchLoop) and agent.config["versions"]["adapter"] == "acp-patchloop-eval-a8ccc0667471-5"
         assert runtime_command("probe", agent.request()).split()[0] == "/opt/acp/venv/patchloop-main/bin/python"
         assert agent.recipe["case_id"] == task.name
     else:
@@ -197,7 +197,7 @@ def test_patchloop_invokes_once_and_passes_only_selected_key(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("adapter", ["acp-patchloop-eval-1", "acp-patchloop-eval-a8ccc0667471-1",
-                                     "acp-patchloop-eval-a8ccc0667471-2", "acp-patchloop-eval-a8ccc0667471-3"])
+                                     "acp-patchloop-eval-a8ccc0667471-2", "acp-patchloop-eval-a8ccc0667471-3", "acp-patchloop-eval-a8ccc0667471-4", "acp-patchloop-eval-a8ccc0667471-5"])
 def test_evaluation_cannot_run_before_harbor_setup(tmp_path, adapter):
     config = real_run("patchloop").snapshot.config.model_dump()
     config["versions"]["adapter"] = adapter

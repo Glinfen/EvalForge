@@ -13,6 +13,7 @@ from harbor.agents.capabilities import AgentCapabilities
 from harbor.trial.errors import AgentTimeoutError
 
 from acp_executor.evidence import read_json
+from acp_executor.native_tool_container import command_bridge, create_tool_container
 from acp_executor.task_runtime import EVALUATION_ADAPTERS, MAIN_EVAL_ADAPTER
 
 
@@ -41,6 +42,8 @@ class PatchLoop(BaseAgent):
         self.config, self.binding, self.recipe = acp_config, acp_binding, acp_recipe
         self.runtime_timeout_sec = acp_config["budget"]["agent_ms"] / 1000
         self.attestation = None
+        self.tool_container = None
+        self.command_client_uid = 10001
 
     @staticmethod
     def name():
@@ -72,12 +75,25 @@ class PatchLoop(BaseAgent):
         if attestation:
             command = "test -r /opt/acp/patchloop_eval.py && " + command
         # Trial._setup_agent owns the setup deadline, including this attestation.
-        result = await environment.exec(command)
+        if getattr(environment, "acp_tool_checkout", False):
+            if self.config["versions"]["adapter"] != MAIN_EVAL_ADAPTER:
+                raise PatchLoopFailure("native command adapter differs from the image")
+            identity = await environment.exec("id -u")
+            if identity.return_code or not (identity.stdout or "").strip().isdecimal():
+                raise PatchLoopFailure("native agent user could not be resolved")
+            self.command_client_uid = int(identity.stdout.strip())
+            self.tool_container = await asyncio.to_thread(create_tool_container, environment)
+        async with command_bridge(self.tool_container, self.logs_dir, self.command_client_uid):
+            result = await environment.exec(command)
         if result.return_code:
             raise PatchLoopFailure("pinned PatchLoop/configuration check failed")
         self.attestation = attestation
 
     async def run(self, instruction, environment, context):
+        async with command_bridge(self.tool_container, self.logs_dir, self.command_client_uid):
+            await self._run(instruction, environment, context)
+
+    async def _run(self, instruction, environment, context):
         if self.config["versions"]["adapter"] in EVALUATION_ADAPTERS and not self.attestation:
             raise PatchLoopFailure("evaluation requires a verified Harbor environment")
         request = {**self.request(), "instruction": instruction, "attestation": self.attestation}

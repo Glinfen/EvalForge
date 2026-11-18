@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -125,15 +126,23 @@ func (s *Store) InsertExecutionV2(ctx context.Context, a domain.Attempt, run run
 		return err
 	}
 	resources := []map[string]string{}
-	for _, role := range []string{"supervisor", "agent", "verifier"} {
+	roles := []string{"supervisor", "agent", "verifier"}
+	if run.Snapshot.SourceKind == "real" && domain.OneOf(run.Snapshot.Config.Versions.Adapter, "acp-patchloop-eval-a8ccc0667471-4", "acp-patchloop-eval-a8ccc0667471-5") &&
+		strings.HasPrefix(run.Snapshot.Case.VerifierRevision, "harbor-native-verifier@") {
+		roles = append(roles, "tools")
+	}
+	for _, role := range roles {
 		project := runner.HarborProject(a.DeploymentID, run.Owner, role)
 		name := project
 		if role != "supervisor" {
 			name += "-main"
 		}
 		resources = append(resources, map[string]string{"kind": "container", "name": name, "role": role, "project": project})
+		if role == "agent" || role == "verifier" {
+			resources = append(resources, map[string]string{"kind": "network", "name": project + "-net", "role": role, "project": project})
+		}
 		if role != "supervisor" {
-			resources = append(resources, map[string]string{"kind": "network", "name": project + "-net", "role": role, "project": project}, map[string]string{"kind": "volume", "name": project + "-scratch", "role": role, "project": project})
+			resources = append(resources, map[string]string{"kind": "volume", "name": project + "-scratch", "role": role, "project": project})
 		}
 	}
 	plan, err := domain.CanonicalJSON(map[string]any{"schema_version": "2.0", "source_kind": run.Snapshot.SourceKind, "resources": resources})

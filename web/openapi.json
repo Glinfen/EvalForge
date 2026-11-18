@@ -5500,7 +5500,7 @@
   "info": {
     "description": "Single-host task and evaluation API. Use Authorize with a Bearer token, select registered dataset/profile IDs from the catalog, then submit with an Idempotency-Key. Poll the returned Attempt or Batch ID. Fake results are simulations, not model evaluations. Tokens are never placed in URLs or examples.",
     "title": "Agent Control Plane",
-    "version": "0.1.0"
+    "version": "0.3.0"
   },
   "openapi": "3.1.0",
   "paths": {

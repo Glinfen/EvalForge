@@ -177,19 +177,53 @@ def validate_plan(request, root, owner, plan):
     if role == "supervisor":
         return  # worker-owned plan, never mounted inside the supervisor
     project = owner.project(role)
-    if plan["names"] != {"container": project + "-main", "network": project + "-net", "volume": project + "-scratch"}:
+    if role != "tools" and plan["names"] != {"container": project + "-main", "network": project + "-net", "volume": project + "-scratch"}:
         raise OwnershipError("unexpected child identity")
     if plan["image"] != request["run"]["snapshot"]["case"]["environment_image"]:
         raise OwnershipError("unexpected child image")
     real = request["run"]["snapshot"]["source_kind"] == "real"
     limits = (1_000_000_000, 2_147_483_648, 256) if real else (500_000_000, 268_435_456, 64)
-    from acp_executor.native import MARKER, dataset_verifier, settings
+    from acp_executor.native import IMAGE_CONTRACT, MARKER, dataset_verifier, settings
     native_task = root / "input" / "task"
     native = settings(native_task) if real and (native_task / MARKER).is_file() else None
     if native:
-        limits = (int(native["cpus"] * 1_000_000_000), native["memory_mb"] * 1024 * 1024, 256)
+        pids = None if native.get("image_contract") == IMAGE_CONTRACT and dataset_verifier(native) else 256
+        limits = (int(native["cpus"] * 1_000_000_000), native["memory_mb"] * 1024 * 1024, pids)
     if (plan["nano_cpus"], plan["memory_bytes"], plan["pids_limit"]) != limits:
         raise OwnershipError("unexpected child limits")
+    from acp_executor.task_runtime import MAIN_EVAL_ADAPTER
+    cfg = request["run"]["snapshot"].get("config", {})
+    adapter = cfg.get("versions", {}).get("adapter")
+    legacy_tools = bool(native and native.get("image_contract") == "harbor-verifier-3"
+                        and adapter == "acp-patchloop-eval-a8ccc0667471-4")
+    isolated = (dataset_verifier(native) and cfg.get("agent_kind") == "patchloop"
+                and (legacy_tools or (native.get("image_contract") == IMAGE_CONTRACT and adapter == MAIN_EVAL_ADAPTER)))
+    if role == "tools":
+        from acp_executor.native_tool_container import tool_plan
+        if not isolated or owner.owner_kind != "attempt":
+            raise OwnershipError("native command role is not registered")
+        main = read_json(root / "shared/intents/agent.json")
+        if main.get("role") != "agent":
+            raise OwnershipError("native command checkout identity differs")
+        validate_plan(request, root, owner, main)
+        expected = tool_plan(owner, main["image"], main["image_id"], native["workspace"],
+                             dict(zip(("nano_cpus", "memory_bytes", "pids_limit"), limits)),
+                             native.get("agent_user", native["default_user"]), main["network_internal"])
+        if legacy_tools:
+            del expected["user"]
+            del expected["task_network"]
+            expected["network_internal"] = True
+        if "previous_start" in plan:
+            stamp = plan["previous_start"]
+            if not isinstance(stamp, str) or len(stamp) > 40:
+                raise OwnershipError("invalid native command start observation")
+            expected["previous_start"] = stamp
+        if plan != {**expected, "start": plan["start"], "create": plan["create"]}:
+            raise OwnershipError("native command plan differs from its frozen task")
+        return
+    from acp_executor.network_pool import assigned_subnet
+    if plan.get("subnet") != assigned_subnet(root, role):
+        raise OwnershipError("unexpected child subnet")
     internal = not (real and (role == "agent" or dataset_verifier(native)) and request["run"]["snapshot"]["config"]["network"])
     if plan.get("network_internal", True) != internal:
         raise OwnershipError("unexpected child network policy")
@@ -198,7 +232,7 @@ def validate_plan(request, root, owner, plan):
         raise OwnershipError("unexpected verifier network transition")
     for mount in plan["mounts"]:
         if mount["type"] == "volume":
-            if (mount["source"], mount["target"]) != (project + "-scratch", "/scratch"):
+            if (mount["source"], mount["target"]) != (project + "-scratch", native["workspace"] if isolated and role == "agent" else "/scratch"):
                 raise OwnershipError("unexpected child volume")
         elif mount["type"] == "bind":
             source = Path(mount["source"])
@@ -227,7 +261,7 @@ def stop_children(request, root, owner, docker):
     remove resources, resolve intents or publish a whole-owner stop proof here.
     """
     pending, errors, observations = [], [], []
-    for role in ("agent", "verifier"):
+    for role in ("tools", "agent", "verifier"):
         path = root / "shared" / "intents" / f"{role}.json"
         if not path.exists():
             continue
@@ -377,6 +411,11 @@ def operate(request, docker=None):
         # An interrupted request never authorizes another request of the same
         # kind. A positive observation may be adopted by Go; no restart here.
         if plan[action] == "not_requested":
+            if action == "create" and (root / "input/task/.acp-native.json").is_file():
+                from acp_executor.native import IMAGE_CONTRACT, settings
+                from acp_executor.network_pool import reserve
+                if settings(root / "input/task").get("image_contract") == IMAGE_CONTRACT:
+                    reserve(root, owner)
             plan[action] = "unknown"
             atomic_json(path, plan)
             if action == "create":
@@ -418,6 +457,8 @@ def operate(request, docker=None):
         if (root / "control" / "supervisor.json").exists():
             validated_plans(request, root, owner)
             remove_stopped(root, docker, owner)
+            from acp_executor.network_pool import release
+            release(root, owner)
         return {"state": "removed", "resources": [], "unresolved": []}
     result = observe(request, root, owner, docker)
     if action == "stop" and result["state"] not in {"inspection_pending", "cleanup_required"} and not result["unresolved"]:

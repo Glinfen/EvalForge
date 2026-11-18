@@ -79,7 +79,7 @@ func (c ProfileConfigV2) Validate(kind string) error {
 		return fmt.Errorf("invalid v2 budget")
 	}
 	// Older frozen configurations remain valid input to historical grading.
-	legacyBenchmark := c.AgentKind == "patchloop" && c.Versions.Agent == "0.1.0" && c.Versions.Adapter == "acp-patchloop-eval-a8ccc0667471-2" && c.PermissionMode == "sandboxed_benchmark_v1"
+	legacyBenchmark := c.AgentKind == "patchloop" && c.Versions.Agent == "0.1.0" && OneOf(c.Versions.Adapter, "acp-patchloop-eval-a8ccc0667471-2", "acp-patchloop-eval-a8ccc0667471-3", "acp-patchloop-eval-a8ccc0667471-4") && c.PermissionMode == "sandboxed_benchmark_v1"
 	if c.PermissionMode != "autonomous" && !(kind == "real" && (EvaluationModeConfigured(c) || legacyBenchmark)) {
 		return fmt.Errorf("unsupported permission mode")
 	}

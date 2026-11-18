@@ -8,7 +8,7 @@ from acp_executor.evidence import read_json
 
 MARKER = ".acp-native.json"
 HARBOR_REWARDS = "harbor_rewards_v1"
-IMAGE_CONTRACT = "harbor-verifier-2"
+IMAGE_CONTRACT = "harbor-verifier-4"
 
 
 def literal_task_env(values):
@@ -55,6 +55,8 @@ def settings(task):
     data = read_json(task / MARKER)
     workspace_path(data["workspace"])
     resource_limits(data["cpus"], data["memory_mb"])
+    if data.get("image_contract") == IMAGE_CONTRACT:
+        image_user(data.get("agent_user", data["default_user"]))
     if (not re.fullmatch(r"[a-f0-9]{64}", data["source_sha256"])
             or data["verifier_mode"] not in {"shared", "separate"}):
         raise ValueError("invalid native task binding")

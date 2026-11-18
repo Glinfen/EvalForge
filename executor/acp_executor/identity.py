@@ -23,7 +23,7 @@ class Owner:
         return asdict(self)
 
     def project(self, role: str) -> str:
-        if role not in {"agent", "verifier", "supervisor"}:
+        if role not in {"agent", "verifier", "supervisor", "tools"}:
             raise ValueError("unsupported resource role")
         return f"acp-{self.deployment_id}-{self.owner_kind}-{self.owner_id}-{role}"
 
