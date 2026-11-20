@@ -26,6 +26,7 @@ type RunV2 struct {
 
 // GradeInputV2 is selected before queue insertion, never from mutable live files.
 type GradeInputV2 struct {
+	NodeMap   *GradeNodeMap            `json:"node_map,omitempty" contract:"optional"`
 	Mode      string                   `json:"mode"`
 	Evaluator domain.EvaluatorRevision `json:"evaluator"`
 	ParentID  string                   `json:"parent_grade_run_id"`
@@ -34,6 +35,14 @@ type GradeInputV2 struct {
 	Nodes     []domain.TraceNode       `json:"nodes"`
 	Artifacts []domain.ArtifactV2      `json:"artifacts"`
 	Facts     json.RawMessage          `json:"facts"`
+}
+
+const MetricPagesSchema = "acp.metric-pages/1"
+
+type GradeNodeMap struct {
+	Schema string `json:"schema"`
+	Count  int64  `json:"count"`
+	SHA256 string `json:"sha256"`
 }
 
 func (r RunV2) HardMS() int64 {
@@ -76,8 +85,12 @@ func (r RunV2) Validate() error {
 		if g.Mode == "trace_rule" && (g.Trace == nil || g.Trace.AttemptID != r.AttemptID) {
 			return fmt.Errorf("grade trace required")
 		}
+		if m := g.NodeMap; m != nil && (m.Schema != MetricPagesSchema || m.Count < 0 || !domain.SHA256Pattern.MatchString(m.SHA256) || len(g.Nodes) != 0 || g.Mode != "trace_rule" || g.Evaluator.Image != r.ExecutorImage) {
+			return fmt.Errorf("invalid paged rule binding")
+		}
 	}
-	if r.ExecutorImage != r.Snapshot.Config.ExecutorImage || r.RequiredVersions != r.Snapshot.Config.Versions {
+	paged := r.Grading != nil && r.Grading.NodeMap != nil
+	if !paged && r.ExecutorImage != r.Snapshot.Config.ExecutorImage || r.RequiredVersions != r.Snapshot.Config.Versions {
 		return fmt.Errorf("executor version mismatch")
 	}
 	raw, err := domain.CanonicalJSON(r)

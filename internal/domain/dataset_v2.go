@@ -65,7 +65,7 @@ func (h HarborInventory) validate(tasks map[string]bool) error {
 			}
 			prepared++
 		case "blocked":
-			if tasks[m.ID] || !OneOf(m.Reason, "source_unavailable", "invalid_task", "source_changed", "multi_step", "unsupported_environment", "unsupported_policy", "image_required", "image_source_mismatch", "invalid_image_binding", "workspace_mismatch", "unsupported_artifact", "image_build_failed") {
+			if tasks[m.ID] || !OneOf(m.Reason, "source_unavailable", "invalid_task", "source_changed", "multi_step", "unsupported_environment", "unsupported_policy", "image_required", "image_source_mismatch", "invalid_image_binding", "workspace_mismatch", "unsupported_artifact", "image_build_failed","hardware_unavailable","mcp_unavailable","multi_service","verifier_image_required") {
 				return fmt.Errorf("invalid Harbor compatibility reason")
 			}
 		default:

@@ -113,4 +113,11 @@ func TestNativeHarborRewardsPreserveTheDatasetOutcome(t *testing.T) {
 	if err != nil || out.State != domain.Failed || len(out.Scores) != 0 || out.Error.NativeType != "VerifierTimeoutError" {
 		t.Fatal(out, err)
 	}
+	for _, stage := range []string{"preparing", "cleanup"} {
+		record := []byte(`{"schema":"acp.verifier/3","verifier_revision":"harbor-native-verifier@1","contract":"harbor_rewards_v1","state":"failed","rewards":null,"measurements":{},"error_category":"resource_error","native_type":"ToolCleanupError","primary_error":"CancelledError","error_stage":"` + stage + `"}`)
+		out, err := evaluation.ImportVerifier(run, ev, record, artifact)
+		if err != nil || len(out.Scores) != 0 || out.Error == nil || out.Error.Stage != stage || out.Error.NativeType != "ToolCleanupError" || evaluation.ErrorSource(out.Error.Category) != "platform" {
+			t.Fatal(stage, out, err)
+		}
+	}
 }

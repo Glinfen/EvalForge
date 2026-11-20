@@ -34,6 +34,9 @@ runner/.pytest_cache
 !build/patchloop-vnext/**/runner-source.lock.json
 !docker/**
 !scripts/verify_patchloop_source.py
+!scripts/import_harbor_dataset.py
+!scripts/native_task_images.py
+!scripts/prepare_harbor_tasks.py
 build/patchloop-source/build
 build/patchloop-source/src/*.egg-info
 build/patchloop-vnext/**/source/build

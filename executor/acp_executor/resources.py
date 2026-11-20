@@ -19,6 +19,10 @@ class DockerError(RuntimeError):
     pass
 
 
+class DockerNotSent(DockerError):
+    """The CLI was not invoked, so there can be no late daemon request."""
+
+
 class InventoryChanged(DockerError):
     """A resource appeared or disappeared between two reads."""
 
@@ -42,7 +46,7 @@ class Docker:
             command += ["--host", self.host]
         timeout = 25 if self.deadline is None else min(25, self.deadline - time.monotonic())
         if timeout <= 0:
-            raise DockerError("Docker cleanup deadline expired")
+            raise DockerNotSent("Docker cleanup deadline expired")
         try:
             result = subprocess.run(command + list(args), env=env, text=True,
                                     capture_output=True, timeout=timeout)
@@ -107,7 +111,7 @@ def check_resource(owner: Owner, plan: dict, kind: str, resource: dict) -> None:
         if actual != expected:
             raise OwnershipError("resource mounts mismatch")
         config = resource["HostConfig"]
-        expected_user = plan.get("user", "10001:10001") if role == "tools" else "10001:10001"
+        expected_user = plan.get("user", "10001:10001")
         if (resource["Config"]["User"] != expected_user or config["Privileged"]
                 or config["NanoCpus"] != plan["nano_cpus"]
                 or config["Memory"] != plan["memory_bytes"]
@@ -205,17 +209,21 @@ def inventory(docker: Docker, owner: Owner, plans: list[dict], *, scan_owner: bo
     return rows
 
 
+def observed_new_start(obj: dict, previous: str | None) -> bool:
+    stamp = obj.get("State", {}).get("StartedAt")
+    return isinstance(stamp, str) and bool(stamp) and not stamp.startswith("0001-") and stamp != previous
+
+
 def unresolved(plans: list[dict], rows: list[dict]) -> list[str]:
     """Only positive observations can resolve a possibly submitted RPC."""
     pending = []
     for plan in plans:
         owned = {r["kind"]: r["inspect"] for r in rows if r["role"] == plan["role"]}
-        if plan["create"] == "unknown" and set(owned) != set(plan["names"]):
+        required = {"volume"} if plan["role"] == "tools" and plan.get("creating_kind") == "volume" else set(plan["names"])
+        if plan["create"] == "unknown" and not required.issubset(owned):
             pending.append(plan["role"] + ".create")
-        if plan["start"] == "unknown":
-            started_at = owned.get("container", {}).get("State", {}).get("StartedAt", "")
-            if not started_at or started_at.startswith("0001-") or started_at == plan.get("previous_start"):
-                pending.append(plan["role"] + ".start")
+        if plan["start"] == "unknown" and not observed_new_start(owned.get("container", {}), plan.get("previous_start")):
+            pending.append(plan["role"] + ".start")
     return pending
 
 

@@ -6,6 +6,7 @@ are added. The upstream destructive startup `down` is deliberately suppressed.
 """
 
 import asyncio
+import base64
 import importlib.metadata
 import os
 from pathlib import Path
@@ -57,15 +58,27 @@ class HarborEnvironment(DockerEnvironment):
                 raise ValueError("dynamic networks/sidecars are outside this gate")
         fixed_image(config.docker_image)
         native = (acp_policy or {}).get("native")
+        separate = (native or {}).get("verifier_binding") if self.acp_role == "verifier" else None
+        install_key = (acp_policy or {}).get("install_key")
+        if install_key and self.acp_role == "agent":
+            config = config.model_copy(update={"docker_image":fixed_image(native["agent_images"][install_key])})
+            kwargs["task_env_config"] = config
         policy_keys = {"network", "workspace", "agent_kind", "agent_version", "patchloop_source"}
+        if install_key:
+            policy_keys.add("install_key")
+        if acp_policy and "meter_ca_pem" in acp_policy:
+            import ssl
+            ssl.PEM_cert_to_DER_cert(acp_policy["meter_ca_pem"])
+            policy_keys.add("meter_ca_pem")
         if acp_policy is not None and (set(acp_policy) != (policy_keys | {"native"} if native else policy_keys)
-                or type(acp_policy["network"]) is not bool or acp_policy["agent_kind"] not in {"codex", "patchloop"}
+                or type(acp_policy["network"]) is not bool or (not install_key and acp_policy["agent_kind"] not in {"codex", "patchloop"})
                 or acp_policy["workspace"] != (workspace_path(native["workspace"]) if native else "/workspace/repo")):
             raise ValueError("unregistered runtime policy")
         real = acp_policy is not None
         cpus, memory, pids = (1, 2048, 256) if real else (0.5, 256, 64)
         if native:
-            cpus, memory = resource_limits(native["cpus"], native["memory_mb"])
+            limits = separate or native
+            cpus, memory = resource_limits(limits["cpus"], limits["memory_mb"])
         self.acp_agent_env = {}
         current_native = dataset_verifier(native) and native.get("image_contract") == IMAGE_CONTRACT
         self.acp_agent_user = native.get("agent_user", native["default_user"]) if current_native else "10001:10001"
@@ -80,7 +93,7 @@ class HarborEnvironment(DockerEnvironment):
         if dataset_verifier(native):
             # The task's own healthcheck, artifact hooks and verifier use its
             # image USER. Harbor scopes the prepared agent UID around setup/run.
-            self.default_user = native["default_user"]
+            self.default_user = (separate or native)["default_user"]
         if self._enable_egress_control:
             raise ValueError("unregistered sidecar")
         mounts = []
@@ -93,7 +106,9 @@ class HarborEnvironment(DockerEnvironment):
                 raise ValueError("unexpected Harbor bind mount")
             source.mkdir(parents=True, exist_ok=True)
             mounts.append({"type": "bind", "source": str(source), "target": mount["target"]})
+        container_user = self.default_user if separate or native and native.get("original_image") else "10001:10001"
         self.acp_plan = {
+            "user": container_user,
             "owner": acp_owner, "role": self.acp_role, "project": project,
             "names": {"container": f"{project}-main", "network": f"{project}-net",
                       "volume": f"{project}-scratch"},
@@ -114,10 +129,10 @@ class HarborEnvironment(DockerEnvironment):
         atomic_json(self.acp_overlay, {
             "services": {"main": {
                 "container_name": self.acp_plan["names"]["container"], "labels": labels,
-                "user": "10001:10001", "cpus": cpus, "mem_limit": f"{memory}m",
+                "user": container_user, "cpus": cpus, "mem_limit": f"{memory}m",
                 "memswap_limit": f"{memory}m", **({"pids_limit": pids} if pids is not None else {}), "init": True,
                 "security_opt": ["no-new-privileges:true"], "restart": "no",
-                "pull_policy": "never", "working_dir": acp_policy["workspace"] if real else "/tmp",
+                "pull_policy": "never", "working_dir": separate["workdir"] if separate else acp_policy["workspace"] if real else "/tmp",
                 **({"environment": {"CODEX_HOME": "/installed-agent/codex-home"}}
                    if real and not dataset_verifier(native) and self.acp_role == "agent" and acp_policy["agent_kind"] == "codex" else {}),
                 "volumes": [{"type": "volume", "source": "scratch", "target": checkout_mount}],
@@ -151,10 +166,12 @@ class HarborEnvironment(DockerEnvironment):
             raise ValueError("required fixture image is not installed")
         if image["Config"].get("Volumes"):
             raise ValueError("implicit anonymous image volumes are not supported")
-        if self.acp_policy:
+        native = (self.acp_policy or {}).get("native") or {}
+        separate = native.get("verifier_binding") if self.acp_role == "verifier" else None
+        if self.acp_policy and not separate and not native.get("original_image"):
             from acp_executor.catalog import CODEX_BINARY_DIGESTS
             labels = image["Config"].get("Labels") or {}
-            native = self.acp_policy.get("native")
+            native = self.acp_policy.get("native") or {}
             if native and (labels.get("acp.native_source") != native["source_sha256"]
                            or image["Config"].get("WorkingDir") != native["workspace"]):
                 raise ValueError("native image belongs to a different source or workspace")
@@ -179,7 +196,17 @@ class HarborEnvironment(DockerEnvironment):
         atomic_json(self.acp_intent, self.acp_plan)
         event(self.acp_shared, self.acp_role, "environment_planned", plan=self.acp_plan)
         await super().start(force_build=False)
-        if self.acp_policy and self.acp_role == "agent" and (self.acp_policy.get("native") or {}).get("image_contract") == IMAGE_CONTRACT:
+        if self.acp_role == "agent" and (self.acp_policy or {}).get("meter_ca_pem"):
+            from acp_executor.catalog import METER_CA_PATH
+            data = base64.b64encode(self.acp_policy["meter_ca_pem"].encode("ascii")).decode("ascii")
+            result = await self.exec(f"mkdir -p /opt/acp && printf '%s' '{data}' | base64 -d > {METER_CA_PATH} && chmod 0444 {METER_CA_PATH}", user="root")
+            if result.return_code:
+                raise ValueError("could not prepare the metering CA for this agent")
+            if self.acp_policy["agent_kind"] == "codex":
+                self.acp_agent_env.update(SSL_CERT_FILE=METER_CA_PATH, CODEX_CA_CERTIFICATE=METER_CA_PATH)
+            if self.acp_policy.get("install_key"):
+                self.acp_agent_env.update(SSL_CERT_FILE=METER_CA_PATH, REQUESTS_CA_BUNDLE=METER_CA_PATH)
+        if self.acp_policy and self.acp_role == "agent" and native.get("image_contract") == IMAGE_CONTRACT and not native.get("original_image"):
             import shlex
             # Executed on the private copy, before any submitted agent command.
             workspace = self.acp_policy["workspace"]

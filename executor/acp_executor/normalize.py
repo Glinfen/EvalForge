@@ -81,6 +81,12 @@ def normalize(kind: str, files: dict[str, Path]) -> tuple[dict | None, str]:
         else:
             coverage = "gapped"
         bind_codex_usage(trajectory, events, complete=usage_complete)
+    elif kind != "fake":
+        candidates = [p for name,p in files.items() if name.endswith("/trajectory.json")]
+        if len(candidates) == 1:
+            trajectory = Trajectory.model_validate_json(candidates[0].read_bytes())
+        elif candidates:
+            coverage = "gapped"
     if trajectory is None:
         return None, "unavailable" if coverage == "complete" else coverage
     # Do not infer zero calls or successful tools from absent observations.

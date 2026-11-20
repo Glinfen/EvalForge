@@ -151,12 +151,14 @@ func (s *Service) checkExecutionPreflight(ctx context.Context, st *store.Store, 
 	return err
 }
 
+const experimentCreateOperation = "POST /api/v2/experiments@"
+
 func (s *Service) CreateExperiment(ctx context.Context, key string, input ExperimentInput) (ExperimentCreatedResponse, error) {
 	input, err := normalizeExperiment(input)
 	if err != nil {
 		return ExperimentCreatedResponse{}, err
 	}
-	return idempotent(s, ctx, "POST /api/v2/experiments@"+s.deployment(), key, input, func(tx pgx.Tx) (ExperimentCreated, error) {
+	return idempotent(s, ctx, experimentCreateOperation+s.deployment(), key, input, func(tx pgx.Tx) (ExperimentCreated, error) {
 		if s.V2SubmissionsDisabled {
 			return ExperimentCreated{}, problem(503, "submissions_disabled", "v2 submissions are disabled; history remains readable")
 		}
@@ -237,6 +239,9 @@ func (s *Service) enqueueV2(ctx context.Context, tx pgx.Tx, t domain.Task, evalu
 		return SampleCreated{}, problem(422, "evaluation_mode_required", checkMessages["evaluation_mode_required"])
 	}
 	raw, hashErr := domain.CanonicalJSON(t.InputSnapshot)
+	if ok && snap.SourceKind == "real" && snap.Config.Metering == nil {
+		return SampleCreated{}, problem(422, "metering_required", checkMessages["metering_required"])
+	}
 	if !ok || t.ProtocolMajor != 2 || hashErr != nil || domain.SHA256(raw) != t.InputSHA256 || !(snap.SourceKind == "fake" || snap.SourceKind == "real" && domain.RegisteredAgent(snap.Config)) {
 		return SampleCreated{}, problem(422, "executor_unavailable", "invalid or unsupported v2 execution")
 	}

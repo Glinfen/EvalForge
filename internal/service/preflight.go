@@ -48,6 +48,8 @@ type catalogState struct {
 	evaluators   []domain.EvaluatorRevision
 	preparations map[string]*domain.Preparation
 	readiness    map[string]*domain.Readiness
+	members      map[[3]string]bool
+	healthy      map[store.MemberKey]bool
 }
 
 func (s *Service) loadCatalog(ctx context.Context) (catalogState, error) {
@@ -71,6 +73,14 @@ func (s *Service) loadCatalogFrom(ctx context.Context, st *store.Store) (catalog
 	}
 	if data.evaluators, err = st.Evaluators(ctx); err != nil {
 		return data, err
+	}
+	if data.members, err = st.PreparedMembers(ctx, s.deployment()); err != nil {
+		return data, err
+	}
+	if s.HarborImage != "" {
+		if data.healthy, err = st.HealthyMembers(ctx, s.deployment(), ReadinessTTL.Seconds()); err != nil {
+			return data, err
+		}
 	}
 	for _, p := range data.profiles {
 		if data.preparations[p.ID], err = st.Preparation(ctx, p); err != nil {
@@ -99,12 +109,15 @@ func issue(code, field, id string) CheckIssue {
 }
 
 var checkMessages = map[string]string{
+	"selected_resources_unavailable":  "所选题目的本机资源待校验或不可用，请预览并准备资源。",
 	"native_dataset_upgrade_required": "该原生题集使用旧的执行或评分配置，请重新导入 Harbor 原题。",
 
 	"native_profile_required":  "Harbor 原生题目需要已登记的真实 agent 配置。",
 	"native_network_required":  "原题 verifier 需要公共网络，请选择允许联网的配置。",
 	"native_deadline_short":    "总运行时限不足以容纳 Harbor 原题的阶段时限，请调整 worker 总预算。",
 	"evaluation_mode_required": "真实实验需要与适配器匹配的评测模式。请重新准备评测配置。",
+	"metering_required":        "真实实验需要带有计量地址及冻结价目的配置。请重新准备评测配置。",
+	"meter_route_unverified":   "计量网关的供应商或 HTTPS 证书与配置不符，请核对地址、证书和准备配置时使用的 CA。",
 	"submissions_disabled":     "管理员已暂停 v2 新执行与复评；历史结果仍可查看，请联系管理员完成部署检查后启用。",
 	"dataset_unavailable":      "请选择已登记的题集版本。", "profile_unavailable": "请选择已登记且启用的配置。", "selection_limit": "请选择 1 至 50 道题和最多两个不同配置。",
 	"case_unavailable": "选择的题目不属于该题集版本。", "mixed_source_kind": "模拟配置与真实配置不能用于同一次比较。", "version_unsupported": "该配置的执行协议或 Harbor 版本尚不支持。",
@@ -148,6 +161,9 @@ func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, re
 	}
 	if p.SourceKind == "real" && !domain.EvaluationModeConfigured(p.Config) {
 		add("evaluation_mode_required")
+	}
+	if p.SourceKind == "real" && (p.Config.Metering == nil || p.Config.Metering.URL != s.MeterURL) {
+		add("metering_required")
 	}
 	if p.Config.Validate(p.SourceKind) != nil || p.Config.Versions.Harbor != "0.25.0" {
 		add("version_unsupported")
@@ -194,7 +210,11 @@ func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, re
 			add("credentials_missing")
 		}
 		if ready.ResourceState == "not_ready" {
-			add("resources_unavailable")
+			if slices.Contains(ready.ReasonCodes, "meter_route_unverified") {
+				add("meter_route_unverified")
+			} else {
+				add("resources_unavailable")
+			}
 		}
 	}
 	return errors, warnings
@@ -380,16 +400,20 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 		out.Warnings = append(out.Warnings, warnings...)
 		if prep != nil && dataset != nil {
 			hashes := prep.Evidence.DatasetManifestSHA256s
-			bound := slices.Contains(hashes, dataset.ManifestSHA256)
-			if !bound && dataset.Role == domain.RegressionRole {
-				bound = len(in.CaseIDs) > 0
-				for _, caseID := range in.CaseIDs {
-					member, ok := dataset.Members[caseID]
-					if !ok || !slices.Contains(hashes, member.TaskManifestSHA256) {
-						bound = false
-						break
-					}
+			datasetBound := slices.Contains(hashes, dataset.ManifestSHA256)
+			bound, healthy := datasetBound || len(in.CaseIDs) > 0, true
+			for _, caseID := range in.CaseIDs {
+				resourceDataset, legacyBound := dataset.ID, datasetBound
+				if member, ok := dataset.Members[caseID]; dataset.Role == domain.RegressionRole && ok {
+					resourceDataset = member.TaskDatasetVersionID
+					legacyBound = legacyBound || slices.Contains(hashes, member.TaskManifestSHA256)
 				}
+				key := store.MemberKey{resourceDataset, id, caseID}
+				bound = bound && (legacyBound || data.members[key])
+				healthy = healthy && data.healthy[key]
+			}
+			if s.HarborImage != "" && p.SourceKind == "real" && !healthy {
+				out.Errors = append(out.Errors, issue("selected_resources_unavailable", "case_ids", id))
 			}
 			if !bound {
 				out.Errors = append(out.Errors, issue("preparation_invalid", "dataset_version_id", id))

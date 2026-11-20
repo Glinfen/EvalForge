@@ -24,9 +24,11 @@ export async function authenticatedFetch(
 ) {
   const request = new Request(input, init);
   const sentToken = token;
+  const path=new URL(request.url).pathname;
+  const timeout=/^\/api\/v2\/(preparations(?:\/preview)?$|harbor\/members$|assessments$|experiments\/[^/]+\/assessment-preview$)/.test(path)?160000:15000;
   request.headers.set("Authorization", `Bearer ${sentToken}`);
   const response = await fetch(request, {
-    signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+    signal: AbortSignal.any([request.signal, AbortSignal.timeout(timeout)]),
     redirect: "error",
   });
   if (response.status === 401 && sentToken === token) {

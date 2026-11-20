@@ -44,6 +44,9 @@ func fixedReport(r AssessmentReport) (FixedReport, error) {
 	if r.Provisional || !domain.ValidID(r.ID) || !domain.ValidID(r.Manifest.ExperimentID) || !domain.SHA256Pattern.MatchString(r.ManifestSHA256) {
 		return d, fmt.Errorf("sealed assessment required")
 	}
+	if r.Manifest.RulesVersion == PerformanceVersion {
+		d.FormatVersion = "acp.evaluation-report/2"
+	}
 	seen := map[string]bool{}
 	add := func(kind, id, path string) {
 		if domain.ValidID(id) && !seen[path] {
@@ -143,6 +146,9 @@ func reportJSON(v any) (string, error) {
 	return "    " + strings.ReplaceAll(string(raw), "\n", "\n    "), err
 }
 func reportRate(r Rate) string {
+	if r.Reason == "not_applicable" {
+		return "不适用"
+	}
 	if r.Value == nil {
 		return fmt.Sprintf("%d/%d（%s）", r.Numerator, r.Denominator, r.Reason)
 	}
@@ -150,6 +156,19 @@ func reportRate(r Rate) string {
 }
 
 var markdownReport = template.Must(template.New("assessment").Funcs(template.FuncMap{
+	"costText": func(c Cost) string {
+		if c.Coverage == "complete" {
+			return "合计 " + c.KnownUSD + " USD"
+		}
+		text := "暂无可核实金额"
+		if c.KnownUnits > 0 {
+			text = "已知小计 " + c.KnownUSD + " USD"
+		}
+		if c.UnknownUnits == nil {
+			return text + "，其余笔数未知"
+		}
+		return fmt.Sprintf("%s，另有 %d 笔待核实", text, *c.UnknownUnits)
+	},
 	"jsonBlock": reportJSON, "rate": reportRate, "utc": func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) },
 }).Parse(reportTemplate))
 
@@ -165,6 +184,9 @@ func RenderReport(r AssessmentReport, format string) ([]byte, error) {
 	case "markdown":
 		var out bytes.Buffer
 		err = markdownReport.Execute(&out, d)
+		if err == nil && d.FormatVersion == "acp.evaluation-report/2" {
+			err = performanceTemplate.Execute(&out, d)
+		}
 		return out.Bytes(), err
 	default:
 		return nil, fmt.Errorf("unknown report format")

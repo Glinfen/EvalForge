@@ -108,6 +108,9 @@ func (s *Service) CreateGrade(ctx context.Context, id, key string, in GradeInput
 	// A sealed attempt may only have the previous built-in revision registered.
 	// insertGrade registers the new one atomically with the first grade that uses it.
 	evaluator := evaluation.Rules(e.Run.ExecutorImage)
+	if s.HarborImage != "" && in.EvaluatorID == evaluation.PagedRules(s.HarborImage).ID {
+		evaluator = evaluation.PagedRules(s.HarborImage)
+	}
 	if in.EvaluatorID != evaluator.ID {
 		evaluator, err = st.Evaluator(ctx, in.EvaluatorID)
 		if err != nil {
@@ -160,11 +163,12 @@ func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in Grade
 	ids := []string{}
 	if in.Mode == "trace_rule" {
 		expected := evaluation.Rules(e.Run.ExecutorImage)
+		paged := s.HarborImage != "" && ev.ID == evaluation.PagedRules(s.HarborImage).ID && ev.CodeSHA256 == evaluation.MetricPagesSHA256 && ev.Image == s.HarborImage
 		var config struct {
 			Mode        string                     `json:"mode"`
 			ToolSchemas map[string]json.RawMessage `json:"tool_schemas"`
 		}
-		if json.Unmarshal(ev.Config, &config) != nil || config.Mode != "trace_rule" || ev.Name != expected.Name || !domain.OneOf(ev.CodeSHA256, evaluation.RuleCodeHashes...) || ev.Image != e.Run.ExecutorImage || ev.TimeoutMS <= 0 || ev.TimeoutMS > 300000 {
+		if json.Unmarshal(ev.Config, &config) != nil || config.Mode != "trace_rule" || ev.Name != expected.Name || !paged && (!domain.OneOf(ev.CodeSHA256, evaluation.RuleCodeHashes...) || ev.Image != e.Run.ExecutorImage) || ev.TimeoutMS <= 0 || ev.TimeoutMS > 300000 {
 			return out, problem(422, "evaluator_unavailable", "rule revision is not installed in this executor")
 		}
 		var revision domain.TraceRevision
@@ -180,12 +184,16 @@ func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in Grade
 		}
 		g.Trace = &revision
 		ids = append(ids, revision.ArtifactID)
-		g.Nodes, err = st.TraceNodes(ctx, revision.ID, -1, 501, "", 0, false)
+		if paged {
+			g.NodeMap, err = nodeMap(ctx, st, revision.ID, io.Discard)
+		} else {
+			g.Nodes, err = st.TraceNodes(ctx, revision.ID, -1, 501, "", 0, false)
+			if len(g.Nodes) > 500 {
+				return out, problem(422, "grade_limit", "this historical evaluator requires inline nodes; select the paged rule evaluator")
+			}
+		}
 		if err != nil {
 			return out, translate(err)
-		}
-		if len(g.Nodes) > 500 {
-			return out, problem(422, "grade_limit", "trace exceeds the bounded grade target limit")
 		}
 	} else {
 		cfg, err := evaluation.Verifier(ev)
@@ -295,6 +303,9 @@ func (s *Service) buildGrade(ctx context.Context, e runner.ExecutionV2, in Grade
 	}
 	g.Facts, _ = domain.CanonicalJSON(facts)
 	out = e.Run
+	if g.NodeMap != nil {
+		out.ExecutorImage = ev.Image
+	}
 	out.Owner = domain.Owner{Kind: "grade", ID: uuid.NewString()}
 	out.InitialGradeID = out.Owner.ID
 	out.EvaluatorRevisionID = ev.ID
@@ -423,6 +434,12 @@ func (s *Service) GradeEvaluators(ctx context.Context) ([]domain.EvaluatorRevisi
 	for _, ev := range out {
 		registered[ev.ID] = true
 	}
+	if s.HarborImage != "" {
+		ev := evaluation.PagedRules(s.HarborImage)
+		if !registered[ev.ID] {
+			out = append(out, ev)
+		}
+	}
 	for _, ev := range out {
 		if ev.CodeSHA256 != evaluation.RulesSHA256 {
 			continue
@@ -484,7 +501,7 @@ func (s *Service) automaticRule(ctx context.Context, e runner.ExecutionV2) (*run
 	}
 	// Frozen executor images keep their registered implementation when the
 	// control plane is upgraded. grade.py verifies the actual file SHA again.
-	ev, err := store.New(s.Pool).RegisteredRules(ctx, evaluation.Rules(e.Run.ExecutorImage), evaluation.RuleCodeHashes)
+	ev, err := s.automaticEvaluator(ctx, store.New(s.Pool), e.Run.ExecutorImage)
 	if err != nil {
 		return nil, err
 	}
@@ -495,11 +512,18 @@ func (s *Service) automaticRule(ctx context.Context, e runner.ExecutionV2) (*run
 	return &run, nil
 }
 
+func (s *Service) automaticEvaluator(ctx context.Context, st *store.Store, image string) (domain.EvaluatorRevision, error) {
+	if s.HarborImage != "" {
+		return evaluation.PagedRules(s.HarborImage), nil
+	}
+	return st.RegisteredRules(ctx, evaluation.Rules(image), evaluation.RuleCodeHashes)
+}
+
 // Input validation failed before any grade creator could exist. Persist that
 // failure in the initial transaction without inventing outputs or capacity use.
 func (s *Service) failedAutomaticRule(ctx context.Context, tx pgx.Tx, e runner.ExecutionV2) error {
 	st := store.New(tx)
-	ev, err := st.RegisteredRules(ctx, evaluation.Rules(e.Run.ExecutorImage), evaluation.RuleCodeHashes)
+	ev, err := s.automaticEvaluator(ctx, st, e.Run.ExecutorImage)
 	if err != nil {
 		return err
 	}

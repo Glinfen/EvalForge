@@ -22,6 +22,35 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "testdata/vnext/task07"
 
 
+def test_generic_openhands_uses_the_registered_harbor_model_route(tmp_path, monkeypatch):
+    from acp_executor.identity import Owner
+    from prepare_harbor_tasks import native_binding
+    from harbor.models.model_api_format import ModelApiFormat
+
+    monkeypatch.setenv("ACP_FIXTURE_API_KEY", "scripted-test-token")
+    value = real_run("codex").model_dump(mode="json", exclude_none=True)
+    c = value["snapshot"]["config"]
+    c.update(
+        agent_kind="openhands-sdk",
+        permission_mode="harbor_unattended_v1",
+        harbor_agent=native_binding("openhands-sdk", "chat", {}),
+    )
+    c["versions"] = {"harbor": "0.25.0", "agent": "1.63.0", "adapter": "harbor-installed-1"}
+    c["model_parameters"]["reasoning_effort"] = ""
+    value["snapshot"]["config_sha256"] = digest(c)
+    value["required_versions"] = c["versions"]
+    value["input_sha256"] = run_hash(canonical_json(value))
+    run = Run.model_validate(value)
+    task = ROOT / "datasets/harbor-mvp/tasks/calculator-division"
+    owner = Owner("test", "attempt", "a" * 32, "b" * 64)
+    cfg = config_for({"owner": owner.as_dict(), "trial_name": "trial"}, task, tmp_path)
+    actual = configure_real(cfg, run, task, bindings()).agent
+    assert actual.name == "openhands-sdk" and actual.model_name == "openai/fixture-model"
+    assert actual.model_api_format == ModelApiFormat.OPENAI_CHAT_COMPLETIONS
+    assert actual.model_api_key_name == "ACP_FIXTURE_API_KEY"
+    assert AgentFactory.create_agent_from_config(actual, tmp_path / "agent").name() == "openhands-sdk"
+
+
 def bindings():
     return {"schema_version": 1, "providers": {"fixture": {
         "base_url": "http://127.0.0.1:17891", "credential_env": "ACP_FIXTURE_API_KEY",
@@ -100,13 +129,15 @@ def test_main_evaluation_profile_selects_registered_agent(tmp_path, monkeypatch,
     trial = config_for({"owner": owner.as_dict(), "trial_name": "trial"}, task, tmp_path)
     trial = configure_real(trial, frozen, task, binding)
     agent = AgentFactory.create_agent_from_config(trial.agent, logs_dir=tmp_path / "logs")
-    assert trial.agent.base_url == "https://api.deepseek.com" and trial.agent.model_api_key_name == "DEEPSEEK_API_KEY"
+    assert trial.agent.base_url == config["metering"]["url"] and trial.agent.model_api_key_name == "DEEPSEEK_API_KEY"
     assert trial.agent.model_name == "deepseek-flash"
     assert trial.agent.override_timeout_sec is None
     if kind == "patchloop":
         assert isinstance(agent, PatchLoop) and agent.config["versions"]["adapter"] == "acp-patchloop-eval-a8ccc0667471-5"
         assert runtime_command("probe", agent.request()).split()[0] == "/opt/acp/venv/patchloop-main/bin/python"
         assert agent.recipe["case_id"] == task.name
+        import tomllib
+        assert tomllib.loads(agent.binding["patchloop_toml"])["profiles"]["deepseek"]["base_url"] == trial.agent.base_url
     else:
         assert isinstance(agent, Codex) and "model_reasoning_effort=high" in agent.compile_cli_flags()
         native = agent._build_effective_config(trial.agent.base_url)

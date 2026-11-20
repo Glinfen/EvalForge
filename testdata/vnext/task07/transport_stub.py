@@ -24,6 +24,8 @@ class Handler(BaseHTTPRequestHandler):
             output.write(json.dumps({"path": self.path, "model": body.get("model"),
                 "reasoning": body.get("reasoning"), "reasoning_effort": body.get("reasoning_effort"),
                 "selected_credential": self.headers.get("Authorization") == "Bearer synthetic-selected",
+                "tool_count": len(body.get("tools") or []), "output_limit": next((body[k] for k in
+                    ("max_tokens", "max_completion_tokens", "max_output_tokens") if k in body), None),
                 "mode": mode, "real_model": False}) + "\n")
         if mode == "failure":
             self.send_json(400, {"error": {"message": "fixed provider failure", "type": "invalid_request_error"}})
@@ -32,6 +34,12 @@ class Handler(BaseHTTPRequestHandler):
             message = {"role": "assistant", "content": "fixture-ok: fixed transport response, no real model"}
             if mode == "approval":
                 name, arguments = "create_file", {"path": "outside-policy.txt", "content": "must require approval"}
+            elif mode == "matrix":
+                names = {tool.get("function", {}).get("name") for tool in body.get("tools", [])}
+                name = "finish" if "finish" in names else None
+                arguments = {"message": "Scripted evaluation completed."}
+            elif mode == "meter":
+                name = None
             elif calls == 1:
                 name, arguments = "replace_text", {"path": "calculator.py", "old_text": "return dividend // divisor", "new_text": "return dividend / divisor"}
             elif calls == 2:
@@ -42,7 +50,8 @@ class Handler(BaseHTTPRequestHandler):
                 message["tool_calls"] = [{"id": f"call_{calls}", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}]
             self.send_json(200, {"id": f"chat_{calls}", "object": "chat.completion", "created": 1, "model": "fixture-model",
                 "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if name else "stop"}],
-                "usage": {"prompt_tokens": 120, "completion_tokens": 7, "total_tokens": 127}})
+                "usage": {"prompt_tokens": 120, "completion_tokens": 7, "total_tokens": 127,
+                          **({"prompt_cache_hit_tokens": 20, "prompt_cache_miss_tokens": 100} if mode in {"meter", "matrix"} else {})}})
             return
         message = {"id": "msg_fixture", "type": "message", "role": "assistant", "status": "completed",
             "content": [{"type": "output_text", "text": "fixture-ok", "annotations": []}]}
@@ -70,6 +79,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 17891), Handler)
-Path("/tmp/acp-stub-ready").write_text("ready")
+server = ThreadingHTTPServer(("127.0.0.1", 0 if len(sys.argv) > 3 else 17891), Handler)
+if len(sys.argv) > 3:
+    Path(sys.argv[3]).write_text(str(server.server_port))
+else:
+    Path("/tmp/acp-stub-ready").write_text("ready")
 server.serve_forever()

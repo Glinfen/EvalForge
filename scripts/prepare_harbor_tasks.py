@@ -1,5 +1,6 @@
 """Convert reviewed task inputs, then bind prebuilt images into immutable v2 catalogs."""
 import argparse
+import os
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -203,6 +204,25 @@ def install(prepared, data_root):
     return dataset
 
 
+def native_binding(name, wire, options):
+    from harbor.agents.factory import AgentFactory
+    from harbor.models.model_api_format import ModelApiFormat
+    from harbor.models.trial.config import AgentConfig
+    import inspect
+
+    formats = {"chat": ModelApiFormat.OPENAI_CHAT_COMPLETIONS, "responses": ModelApiFormat.OPENAI_RESPONSES}
+    if name not in AgentFactory.registered_names() or name in {"codex", "patchloop", "oracle", "nop"} or wire not in formats:
+        raise ValueError("a metered native Harbor agent and supported wire are required")
+    cls = AgentFactory.get_agent_class_from_config(AgentConfig(name=name))
+    declared = cls.MODEL_CONNECTION.supported_api_formats
+    if declared and formats[wire] not in declared:
+        raise ValueError("the selected agent requires a different metering protocol")
+    if cls.options_model is not None:
+        cls.options_model.model_validate(options)
+    sha = hashlib.sha256(Path(inspect.getfile(cls)).read_bytes()).hexdigest()
+    return {"name":name,"adapter_sha256":sha,"wire":wire,"options":options}
+
+
 def evaluation_profiles(executor_image, bindings, template):
     """Bind the main evaluation settings to the exact image and its reviewed connection."""
     from acp_executor import HARBOR_VERSION
@@ -210,16 +230,36 @@ def evaluation_profiles(executor_image, bindings, template):
     from acp_executor.protocol import Profile
 
     shared = template["config"]
+    if shared.get("metering"):
+        route = dict(shared["metering"])
+        if os.environ.get("ACP_METER_PUBLIC_URL"):
+            route["url"] = os.environ["ACP_METER_PUBLIC_URL"]
+        if os.environ.get("ACP_METER_CA_FILE"):
+            from ssl import PEM_cert_to_DER_cert
+            ca = Path(os.environ["ACP_METER_CA_FILE"]).read_text("ascii")
+            if len(ca)>16384 or ca.count("-----BEGIN ")!=1 or ca.count("-----END ")!=1:
+                raise ValueError("expected one public metering CA certificate")
+            PEM_cert_to_DER_cert(ca)
+            route["ca_pem"] = ca
+        shared = {**shared, "metering": route}
     connection = bindings["providers"][shared["provider"]]
     profiles = []
-    for kind, adapter in template["agents"].items():
+    entries = []
+    for kind, adapter in template.get("agents", {}).items():
         agent = LEGACY_CODEX[0] if kind == "codex" and adapter == LEGACY_CODEX[1] else AGENTS[kind][0]
         if not registered_agent(kind, agent, adapter):
             raise ValueError(f"unregistered evaluation adapter: {kind}/{adapter}")
+        entries.append((kind, agent, adapter, {}))
+    for kind, spec in template.get("native_agents", {}).items():
+        binding = native_binding(kind, spec["wire"], spec.get("options", {}))
+        entries.append((kind, spec["version"], "harbor-installed-1", {"harbor_agent":binding}))
+    if not entries:
+        raise ValueError("the template must declare at least one agent")
+    for kind, agent, adapter, extra in entries:
         config = {**shared, "agent_kind": kind, "permission_mode": template.get("evaluation_modes", {}).get(kind, ""),
                   "executor_image": fixed_image(executor_image),
                   "versions": {"harbor": HARBOR_VERSION, "agent": agent, "adapter": adapter},
-                  "credential_ref": connection["credential_env"]}
+                  "credential_ref": connection["credential_env"], **extra}
         profile = Profile.model_validate(config)
         require_evaluation_mode(profile)
         binding_for(profile, bindings)
@@ -262,13 +302,16 @@ def dataset_evaluators(folder, dataset):
 
 
 def catalog(prepared, profiles, proof, output):
-    """Produce reviewable seed input. No-model checks cannot mark real verified."""
+    """Bind administrator evidence to exact profiles and prepared dataset versions."""
     from acp_executor.catalog import registered_agent, require_evaluation_mode
     from acp_executor.protocol import Profile, canonical_json
     proof_bytes = proof.read_bytes()
     evidence = json.loads(proof_bytes)
     if evidence.get("real_model") is not False or evidence.get("state") != "passed":
         raise ValueError("successful explicit no-model preparation proof required")
+    scripted = evidence.get("source") == "scripted_endpoint"
+    if not prepared and not scripted:
+        raise ValueError("prepared dataset evidence or a profile-bound scripted endpoint run is required")
     datasets, evaluators = [], []
     for folder in prepared:
         dataset = json.loads((folder / "dataset.json").read_text("utf-8"))
@@ -289,7 +332,12 @@ def catalog(prepared, profiles, proof, output):
             raise ValueError("reviewed profile must only contain name, revision, config")
         config = profile["config"]
         require_evaluation_mode(Profile.model_validate(config))
-        if (not registered_agent(config["agent_kind"], config["versions"]["agent"], config["versions"]["adapter"])
+        native = config.get("harbor_agent")
+        if native:
+            if (config["versions"]["harbor"] != "0.25.0" or config["versions"]["adapter"] != "harbor-installed-1"
+                    or native != native_binding(config["agent_kind"], native["wire"], native["options"])):
+                raise ValueError("profile differs from installed Harbor adapter")
+        elif (not registered_agent(config["agent_kind"], config["versions"]["agent"], config["versions"]["adapter"])
                 or config["versions"]["harbor"] != "0.25.0" or not config["model_parameters"]["reasoning_effort"]):
             raise ValueError("unregistered adapter or effort")
         registrations.append({**profile, "source_kind": "real", "enabled": True,
@@ -298,6 +346,17 @@ def catalog(prepared, profiles, proof, output):
                 "versions": config["versions"], "source": "administrator", "proof_sha256": hashlib.sha256(proof_bytes).hexdigest(),
                 "acceptance_manifest_sha256": "", "connectivity": "unknown", "unattended": False,
                 "budgets": {"time": "enforced", "tokens": "unsupported", "cost": "estimated" if config["agent_kind"] == "patchloop" else "unsupported"}}}})
+        if scripted:
+            result = evidence.get("profiles", {}).get(hashlib.sha256(canonical_json(config)).hexdigest(), {})
+            if (not config.get("metering") or result.get("unattended") is not True
+                    or type(result.get("metered_requests")) is not int or result["metered_requests"] < 1
+                    or result.get("resources_stopped") is not True or not isinstance(result.get("rewards"), dict)
+                    or not result["rewards"]):
+                raise ValueError("missing profile-bound unattended run, verifier or metered receipt")
+            prep = registrations[-1]["preparation"]
+            prep["state"] = "verified"
+            prep["evidence"].update(source="scripted_endpoint", unattended=True, connectivity="reachable")
+            prep["evidence"]["budgets"]["cost"] = "estimated"
     result = {"schema_version": "2.0", "datasets": datasets, "profiles": registrations, "evaluators": evaluators}
     write(output, json_bytes(result))
     return result
@@ -322,9 +381,10 @@ if __name__ == "__main__":
     profiles = sub.add_parser("profiles", help="materialize the main evaluation profiles for a built executor")
     profiles.add_argument("--executor-image", required=True, help="immutable executor image ID or digest")
     profiles.add_argument("--bindings", type=Path, default=DEFAULT_BINDINGS, help="same provider input used for that image")
+    profiles.add_argument("--template", type=Path, default=EVALUATION_PROFILES, help="reviewed model route, agent versions, native options and evaluation modes")
     profiles.add_argument("--output", type=Path, required=True)
     registration = sub.add_parser("catalog")
-    registration.add_argument("--prepared", action="append", type=Path, required=True)
+    registration.add_argument("--prepared", action="append", type=Path, default=[])
     registration.add_argument("--profiles", type=Path, required=True)
     registration.add_argument("--proof", type=Path, required=True)
     registration.add_argument("--output", type=Path, required=True)
@@ -340,7 +400,7 @@ if __name__ == "__main__":
     elif args.command == "profiles":
         from acp_executor.catalog import load_provider_bindings
         rows = evaluation_profiles(args.executor_image, load_provider_bindings(args.bindings),
-                                   json.loads(EVALUATION_PROFILES.read_bytes()))
+                                   json.loads(args.template.read_bytes()))
         write(args.output, json_bytes(rows))
         print(json.dumps({"profiles": len(rows), "executor_image": args.executor_image}))
         sys.exit(0)

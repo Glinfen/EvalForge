@@ -43,7 +43,7 @@ func Bucket(i AssessmentItem, p Protocol) (string, string) {
 		return "unscored", "normal_completion_required"
 	}
 	m := i.Metric("task.pass")
-	if s := m.AttemptScore(); s != nil && s.Status == "valid" && s.Source == "verifier" {
+	if s := m.AttemptScore(); !i.BinaryPassNotApplicable && s != nil && s.Status == "valid" && s.Source == "verifier" {
 		var v bool
 		if json.Unmarshal(s.Value, &v) == nil && string(s.Value) != "null" {
 			if v {
@@ -64,6 +64,9 @@ func Bucket(i AssessmentItem, p Protocol) (string, string) {
 	}
 	if i.ErrorSource != "" {
 		return "error", i.ErrorSource
+	}
+	if i.BinaryPassNotApplicable {
+		return "unscored", "reward_mapping_unregistered"
 	}
 	if m.MissingReason != "" {
 		return "unscored", m.MissingReason
@@ -104,6 +107,9 @@ func exact(r *big.Rat) string {
 func UnknownCost() Cost { return Cost{KnownUSD: "0", Coverage: "unknown", NTotal: 1} }
 
 func ItemCost(i AssessmentItem) Cost {
+	if i.LedgerCost != nil {
+		return *i.LedgerCost
+	}
 	out := UnknownCost()
 	var value, coverage string
 	var known, unknown int64
@@ -203,9 +209,15 @@ func Summarize(items []AssessmentItem, operations []Operation, p Protocol) Summa
 	}
 	selected := []Cost{}
 	keys := map[string]bool{}
+	var binaryPlanned int
+	var provisional bool
 	for _, i := range items {
 		b, reason := Bucket(i, p)
 		s.Buckets[b]++
+		if !i.BinaryPassNotApplicable {
+			binaryPlanned++
+			provisional = provisional || b == "pending"
+		}
 		if b == "error" {
 			s.ErrorSources[reason]++
 		}
@@ -219,15 +231,19 @@ func Summarize(items []AssessmentItem, operations []Operation, p Protocol) Summa
 	s.P = s.Buckets["passed"]
 	s.F = s.Buckets["failed"]
 	s.V = s.P + s.F
-	provisional := s.Buckets["pending"] > 0
-	s.Planned = rate(s.P, s.N, provisional)
-	s.ProvisionalPlanned = rate(s.P, s.N, provisional)
-	if provisional {
-		s.Planned.Value = nil
-		s.Planned.Reason = "pending"
+	if binaryPlanned == 0 && s.N > 0 {
+		s.Planned = Rate{Reason: "not_applicable"}
+		s.ProvisionalPlanned, s.Valid, s.Coverage = s.Planned, s.Planned, s.Planned
+	} else {
+		s.Planned = rate(s.P, binaryPlanned, provisional)
+		s.ProvisionalPlanned = s.Planned
+		if provisional {
+			s.Planned.Value = nil
+			s.Planned.Reason = "pending"
+		}
+		s.Valid = rate(s.P, s.V, provisional)
+		s.Coverage = rate(s.V, binaryPlanned, provisional)
 	}
-	s.Valid = rate(s.P, s.V, provisional)
-	s.Coverage = rate(s.V, s.N, provisional)
 	s.SelectedCost = SumCosts(selected)
 	for key := range keys {
 		values := []float64{}
@@ -308,8 +324,18 @@ func BuildReport(id string, provisional bool, m AssessmentManifest) (AssessmentR
 			}
 		}
 		summary := Summarize(byProfile[p], ops, m.Protocol)
+		if m.RequestLedger {
+			all := make([]Cost, 0, len(ops))
+			for _, op := range ops {
+				all = append(all, op.Cost)
+			}
+			summary.OperationCost = SumCosts(all)
+		}
 		if m.RepeatCount > 1 {
 			summary.Repeats = summarizeRepeats(byProfile[p], m.Protocol, m.RepeatCount)
+		}
+		if m.RulesVersion == PerformanceVersion {
+			summary.Performance = performanceMetrics(byProfile[p], summary)
 		}
 		r.Summaries[p] = summary
 	}
@@ -340,6 +366,9 @@ func summarizeRepeats(items []AssessmentItem, protocol Protocol, planned int) *R
 	pending := false
 	for _, c := range s.Cases {
 		s.Classifications[c.Classification]++
+		if c.Classification == "not_applicable" {
+			continue
+		}
 		passed += c.PassCount
 		valid += c.ValidRepeats
 		total += c.PlannedRepeats
@@ -351,6 +380,10 @@ func summarizeRepeats(items []AssessmentItem, protocol Protocol, planned int) *R
 	}
 	s.RunPassRate = rate(passed, valid, pending)
 	s.Coverage = rate(valid, total, pending)
+	if total == 0 && s.Classifications["not_applicable"] > 0 {
+		s.RunPassRate = Rate{Reason: "not_applicable"}
+		s.Coverage = s.RunPassRate
+	}
 	if s.ValidCases > 0 {
 		s.CaseMeanPassRate = ptr(sum / float64(s.ValidCases))
 	}
@@ -386,6 +419,9 @@ func reduceCaseRepeats(items []AssessmentItem, protocol Protocol, planned int) C
 	c.ValidRepeats = c.PassCount + c.FailCount
 	c.ValidPassRate = rate(c.PassCount, c.ValidRepeats, pending)
 	switch {
+	case items[0].BinaryPassNotApplicable:
+		c.Classification = "not_applicable"
+		c.ValidPassRate = Rate{Reason: "not_applicable"}
 	case c.ValidRepeats != planned:
 		c.Classification = "incomplete"
 	case c.PassCount == planned:

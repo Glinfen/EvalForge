@@ -74,6 +74,11 @@ func (s *Service) ExecuteGrade(ctx context.Context, id string, jobID int64, comp
 	if e.WorkState() == domain.CleanupRequired || e.CancelRequested() {
 		return s.stopGrade(ctx, e, complete)
 	}
+	if e.Run.Grading.NodeMap != nil && e.Launch == nil {
+		if err := s.materializeGradeNodes(ctx, e); err != nil {
+			return err
+		}
+	}
 	result, err := s.Harbor.EnsureResult(ctx, e)
 	if err != nil {
 		var cleanup *runner.CleanupError
@@ -108,11 +113,13 @@ func (s *Service) collectGrade(ctx context.Context, e runner.ExecutionV2, r runn
 	}
 	// A killed process may have no manifest. The sealed failure still completes;
 	// partial files cannot fabricate verdicts or become unverified evidence.
+	hasPages := false
 	for i, a := range r.ArtifactManifest {
 		if a.Owner != e.Run.Owner {
 			continue
 		}
-		if a.Role != "verifier_record" {
+		isPages := a.Role == "score_pages" && e.Run.Grading.NodeMap != nil
+		if !isPages && (a.Role != "verifier_record" || e.Run.Grading.Mode != "verifier_replay") || isPages && hasPages {
 			return r, evidenceInsufficient()
 		}
 		source := "shared/" + a.ID + ".json"
@@ -124,6 +131,16 @@ func (s *Service) collectGrade(ctx context.Context, e runner.ExecutionV2, r runn
 			return r, err
 		}
 		r.ArtifactManifest[i] = a
+		if isPages {
+			if r.InitialEvaluation.State != domain.Succeeded || len(r.InitialEvaluation.Scores) > 0 {
+				return r, evidenceInsufficient()
+			}
+			if err := s.stageGradePages(ctx, e.Run, root, a); err != nil {
+				return r, err
+			}
+			hasPages = true
+			continue
+		}
 		f, err := artifacts.OpenPublished(root, a)
 		if err != nil {
 			return r, err
@@ -140,6 +157,9 @@ func (s *Service) collectGrade(ctx context.Context, e runner.ExecutionV2, r runn
 		if r.InitialEvaluation.State == domain.Succeeded {
 			r.InitialEvaluation = v
 		}
+	}
+	if e.Run.Grading.NodeMap != nil && r.InitialEvaluation.State == domain.Succeeded && !hasPages {
+		return r, evidenceInsufficient()
 	}
 	if e.Run.Grading.Mode == "verifier_replay" && r.InitialEvaluation.State == domain.Succeeded && len(r.InitialEvaluation.Scores) == 0 {
 		return r, evidenceInsufficient()
@@ -193,6 +213,7 @@ func (s *Service) FinalizeGrade(ctx context.Context, e runner.ExecutionV2, r run
 			return err
 		}
 		r = runner.LostResultV2(e.Run, "collection_error")
+		if invalid!=nil && r.InitialEvaluation.Error!=nil{r.InitialEvaluation.Error.Stage="collecting";r.InitialEvaluation.Error.Message=invalid.Message}
 		r, err = runner.SealResultV2(r, e.Run)
 		if err != nil {
 			return err
@@ -221,9 +242,17 @@ func (s *Service) FinalizeGrade(ctx context.Context, e runner.ExecutionV2, r run
 	if current.Run.InputSHA256 != e.Run.InputSHA256 || current.Attempt.DeploymentID != s.deployment() {
 		return errors.New("grade finalization identity mismatch")
 	}
+	pagedCount := 0
+	if e.Run.Grading.NodeMap != nil && r.InitialEvaluation.State == domain.Succeeded {
+		pagedCount, err = publishGradePages(ctx, tx, g.ID)
+		if err != nil { return err }
+	}
 	count, err := st.PublishGrade(ctx, g, r.InitialEvaluation)
 	if err != nil {
 		return err
+	}
+	if e.Run.Grading.NodeMap != nil {
+		if _,err = tx.Exec(ctx,`DELETE FROM grade_score_staging WHERE grade_id=$1`,g.ID);err!=nil{return err}
 	}
 	raw, _ := domain.CanonicalJSON(r)
 	if _, err = tx.Exec(ctx, `UPDATE grade_work SET result=$2 WHERE grade_run_id=$1`, g.ID, raw); err != nil {
@@ -242,7 +271,7 @@ func (s *Service) FinalizeGrade(ctx context.Context, e runner.ExecutionV2, r run
 		category = r.InitialEvaluation.Error.Category
 	}
 	observability.Default.Grades.WithLabelValues(string(r.InitialEvaluation.State), category).Inc()
-	observability.Default.ScoresPublished.Add(float64(count))
+	observability.Default.ScoresPublished.Add(float64(count + pagedCount))
 	if g.StartedAt != nil {
 		observability.Default.GradeDuration.Observe(time.Since(*g.StartedAt).Seconds())
 	}

@@ -9,6 +9,14 @@
     "model": "deepseek-flash",
     "model_parameters": {"reasoning_effort": "high"},
     "provider": "deepseek",
+    "metering": {
+      "url": "https://172.17.0.1:18081",
+      "include_usage": true,
+      "tariff": {
+        "revision": "deepseek-cn-offpeak-20261113", "currency": "CNY", "input": "1", "cached": "0.02",
+        "output": "4", "fx": "6.7152", "fx_revision": "cnyusd-20261113", "window": "deepseek_cn_offpeak"
+      }
+    },
     "network": true,
     "capabilities": {
       "native_trace": true,

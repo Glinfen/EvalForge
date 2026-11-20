@@ -179,16 +179,25 @@ def validate_plan(request, root, owner, plan):
     project = owner.project(role)
     if role != "tools" and plan["names"] != {"container": project + "-main", "network": project + "-net", "volume": project + "-scratch"}:
         raise OwnershipError("unexpected child identity")
-    if plan["image"] != request["run"]["snapshot"]["case"]["environment_image"]:
-        raise OwnershipError("unexpected child image")
     real = request["run"]["snapshot"]["source_kind"] == "real"
     limits = (1_000_000_000, 2_147_483_648, 256) if real else (500_000_000, 268_435_456, 64)
     from acp_executor.native import IMAGE_CONTRACT, MARKER, dataset_verifier, settings
     native_task = root / "input" / "task"
     native = settings(native_task) if real and (native_task / MARKER).is_file() else None
+    expected_image = request["run"]["snapshot"]["case"]["environment_image"]
+    separate = (native or {}).get("verifier_binding") if role=="verifier" else None
+    profile = request["run"]["snapshot"]["config"]
+    if separate:
+        expected_image = separate["image"]
+    if native and role=="agent" and profile.get("harbor_agent"):
+        key = digest([profile["agent_kind"],profile["versions"]["agent"],profile["harbor_agent"]])
+        expected_image = native["agent_images"][key]
+    if plan["image"] != expected_image:
+        raise OwnershipError("unexpected child image")
     if native:
         pids = None if native.get("image_contract") == IMAGE_CONTRACT and dataset_verifier(native) else 256
-        limits = (int(native["cpus"] * 1_000_000_000), native["memory_mb"] * 1024 * 1024, pids)
+        spec = separate or native
+        limits = (int(spec["cpus"] * 1_000_000_000), spec["memory_mb"] * 1024 * 1024, pids)
     if (plan["nano_cpus"], plan["memory_bytes"], plan["pids_limit"]) != limits:
         raise OwnershipError("unexpected child limits")
     from acp_executor.task_runtime import MAIN_EVAL_ADAPTER
@@ -218,6 +227,10 @@ def validate_plan(request, root, owner, plan):
             if not isinstance(stamp, str) or len(stamp) > 40:
                 raise OwnershipError("invalid native command start observation")
             expected["previous_start"] = stamp
+        if "creating_kind" in plan:
+            if plan["creating_kind"] not in {"volume","container"} or (plan["creating_kind"]=="volume" and plan["start"]!="not_requested"):
+                raise OwnershipError("invalid tool creation intent")
+            expected["creating_kind"] = plan["creating_kind"]
         if plan != {**expected, "start": plan["start"], "create": plan["create"]}:
             raise OwnershipError("native command plan differs from its frozen task")
         return

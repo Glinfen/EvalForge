@@ -171,6 +171,12 @@ func (s *Service) RunReconciler(ctx context.Context) {
 	for {
 		var err error
 		scan, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err = s.ReconcilePreparations(scan)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("preparation recovery scan deferred")
+		}
+		scan, cancel = context.WithTimeout(ctx, 30*time.Second)
 		after, err = s.ReconcileAttempts(scan, after)
 		cancel()
 		if err != nil && ctx.Err() == nil {

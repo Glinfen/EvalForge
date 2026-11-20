@@ -4,11 +4,13 @@ import (
 	"agentcontrolplane/internal/artifacts"
 	"agentcontrolplane/internal/domain"
 	"agentcontrolplane/internal/evaluation"
+	"agentcontrolplane/internal/store"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"agentcontrolplane/internal/service"
 	"github.com/danielgtaylor/huma/v2"
@@ -17,6 +19,8 @@ import (
 )
 
 type Backend interface {
+	HarborMembers(context.Context,service.HarborDatasetRef)(service.HarborMembers,error)
+	AttemptUsage(context.Context, string, time.Time, int, int) (store.UsagePage, error)
 	PublishRegression(context.Context, string, service.RegressionInput) (service.RegressionResponse, error)
 	AssessmentExport(context.Context, string, string) (service.ReportFile, error)
 	ReportHistory(context.Context, string, service.PageInput) (service.ReportPage, error)
@@ -39,6 +43,11 @@ type Backend interface {
 	Dataset(context.Context, string) (service.DatasetView, error)
 	Profiles(context.Context) ([]service.ProfileView, error)
 	CatalogV2(context.Context) (service.CatalogView, error)
+	HarborCatalog(context.Context, string, string, int, int) (service.HarborCatalogPage, error)
+	PreviewHarbor(context.Context, service.HarborSelection) (service.HarborPreview, error)
+	ConfirmPreparation(context.Context, string, service.PreparationConfirm) (service.PreparationResponse, error)
+	Preparation(context.Context, string) (service.PreparationView, error)
+	CancelPreparation(context.Context, string) (service.PreparationView, error)
 	Preflight(context.Context, service.PreflightInput) (service.PreflightView, error)
 	CreateExperiment(context.Context, string, service.ExperimentInput) (service.ExperimentCreatedResponse, error)
 	Experiments(context.Context, service.PageInput) (service.ExperimentPage, error)
@@ -81,6 +90,7 @@ func NewServer(token string, backend Backend, ready func(context.Context) error)
 	registerHealth(app, ready)
 	registerCatalog(app, backend)
 	registerCatalogV2(app, backend)
+	registerPreparations(app, backend)
 	registerExperiments(app, backend)
 	registerSettings(router)
 	registerTasks(app, backend)

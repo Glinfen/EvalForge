@@ -1,6 +1,14 @@
 ARG AGENT_TOOLS
 ARG TASK_IMAGE
 FROM ${AGENT_TOOLS} AS tools
+USER root
+# Collect runtime SONAMEs from the pinned toolchain, including Python's
+# dynamically loaded sqlite module and PatchLoop's seccomp dependency.
+RUN set -eu; mkdir /tmp/acp-agent-libs; \
+    for lib in libsqlite3.so.0 libseccomp.so.2 libffi.so.8 libbz2.so.1.0 liblzma.so.5 libssl.so.3 libcrypto.so.3 libexpat.so.1 libz.so.1; do \
+        path="$(ldconfig -p | awk -v name="$lib" '$1 == name {print $NF; exit}')"; \
+        test -n "$path"; cp -L "$path" "/tmp/acp-agent-libs/$lib"; \
+    done
 FROM ${TASK_IMAGE}
 USER root
 ARG WORKSPACE
@@ -17,6 +25,15 @@ COPY process.py /opt/acp/venv/lib/python3.12/site-packages/acp_runner/process.py
 COPY --from=tools /usr/local/bin/python3.12 /opt/acp/python/bin/python3.12
 COPY --from=tools /usr/local/lib/libpython3.12.so* /opt/acp/python/lib/
 COPY --from=tools /usr/local/lib/python3.12 /opt/acp/python/lib/python3.12
+COPY --from=tools /tmp/acp-agent-libs /opt/acp/agent-libs
+RUN set -eu; mkdir -p /opt/acp/missing-libs; \
+    for lib in /opt/acp/agent-libs/*; do \
+        name="${lib##*/}"; \
+        if ! ldconfig -p | awk -v name="$name" '$1 == name {seen=1} END {exit !seen}'; then \
+            ln -s "$lib" "/opt/acp/missing-libs/$name"; \
+        fi; \
+    done; \
+    printf '%s\n' /opt/acp/missing-libs > /etc/ld.so.conf.d/zz-acp-agent.conf; ldconfig
 RUN set -eu; test "$(realpath "$WORKSPACE")" = "$WORKSPACE"; test -d "$WORKSPACE"; \
     for v in /opt/acp/venv /opt/acp/venv/patchloop-main; do \
         if test -f "$v/pyvenv.cfg"; then ln -sf /opt/acp/python/bin/python3.12 "$v/bin/python"; \

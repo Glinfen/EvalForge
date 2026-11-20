@@ -6,6 +6,7 @@ const labels = {
   all_fail: "全失败",
   mixed: "混合",
   incomplete: "不完整",
+  not_applicable: "不适用",
 } as const;
 
 function percent(value: number | null | undefined) {
@@ -24,10 +25,12 @@ export default function RepeatResults({
   summary: Model<"RepeatSummary">;
 }) {
   const cases = summary.cases || [];
+  const binaryCases = cases.filter((c) => c.classification !== "not_applicable").length;
   const runs = summary.run_weighted_valid_pass_rate;
   return (
     <section>
       <h3>重复运行与一致性</h3>
+      {runs.reason === "not_applicable" ? <p>二元通过率与判分覆盖率不适用。</p> : <>
       <p>
         独立运行有效评分 {summary.grading_coverage.numerator} / {summary.grading_coverage.denominator} 次。
         只计入未经人工介入的首次执行。
@@ -36,11 +39,13 @@ export default function RepeatResults({
         按运行加权通过率 {percent(runs.value)}（通过 {runs.numerator} / 有效{" "}
         {runs.denominator} 次）
         {" · "}按题等权通过率 {percent(summary.case_weighted_valid_pass_rate)}
-        （有有效评分的题目 {summary.cases_with_valid_repeats} / {cases.length}）
+        （有有效评分的题目 {summary.cases_with_valid_repeats} / {binaryCases}）
         {runs.provisional && " · 评分进行中"}
       </p>
+      </>}
       <p>
         {Object.entries(labels)
+          .filter(([key]) => key !== "not_applicable" ? binaryCases > 0 : binaryCases < cases.length)
           .map(
             ([key, label]) =>
               `${label} ${summary.classifications?.[key] ?? 0} 题`,
@@ -58,15 +63,15 @@ export default function RepeatResults({
           { title: "重复结果", render: (_, c) => labels[c.classification] },
           {
             title: "有效 / 计划",
-            render: (_, c) => `${c.valid_repeats} / ${c.planned_repeats}`,
+            render: (_, c) => c.classification === "not_applicable" ? "不适用" : `${c.valid_repeats} / ${c.planned_repeats}`,
           },
           {
             title: "通过 / 失败",
-            render: (_, c) => `${c.pass_count} / ${c.fail_count}`,
+            render: (_, c) => c.classification === "not_applicable" ? "不适用" : `${c.pass_count} / ${c.fail_count}`,
           },
           {
             title: "有效通过率",
-            render: (_, c) => percent(c.valid_pass_rate.value),
+            render: (_, c) => c.classification === "not_applicable" ? "不适用" : percent(c.valid_pass_rate.value),
           },
           {
             title: "端到端耗时范围 ms（覆盖）",

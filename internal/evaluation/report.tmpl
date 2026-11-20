@@ -16,7 +16,7 @@ Assessment {{.ID}} · 截止 {{utc .Manifest.Cutoff}}
 {{range $id, $s := .Summaries}}
 ### 配置 {{$id}}
 
-所选尝试的已知费用为 {{$s.SelectedCost.KnownUSD}} USD，完整覆盖 {{$s.SelectedCost.NComplete}}/{{$s.SelectedCost.NTotal}}。全部操作的已知费用为 {{$s.OperationCost.KnownUSD}} USD，完整覆盖 {{$s.OperationCost.NComplete}}/{{$s.OperationCost.NTotal}}。
+{{if $.Manifest.RequestLedger}}所选执行费用为{{costText $s.SelectedCost}}。实验全部操作费用为{{costText $s.OperationCost}}。{{else}}所选尝试的已知费用为 {{$s.SelectedCost.KnownUSD}} USD，完整覆盖 {{$s.SelectedCost.NComplete}}/{{$s.SelectedCost.NTotal}}。全部操作的已知费用为 {{$s.OperationCost.KnownUSD}} USD，完整覆盖 {{$s.OperationCost.NComplete}}/{{$s.OperationCost.NTotal}}。{{end}}
 
 | 结果 | 样本数 |
 | --- | --- |
@@ -46,7 +46,7 @@ Assessment {{.ID}} · 截止 {{utc .Manifest.Cutoff}}
 | 操作范围 | 已知 USD | 覆盖状态 | 完整观测 / 总数 |
 | --- | --- | --- | --- |
 {{range $scope,$cost := .OperationCosts -}}
-| {{$scope}} | {{$cost.KnownUSD}} | {{$cost.Coverage}} | {{$cost.NComplete}}/{{$cost.NTotal}} |
+| {{$scope}} | {{if $.Manifest.RequestLedger}}{{costText $cost}}{{else}}{{$cost.KnownUSD}}{{end}} | {{$cost.Coverage}} | {{$cost.NComplete}}/{{$cost.NTotal}} |
 {{end}}
 ## 配置与比较
 

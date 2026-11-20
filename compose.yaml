@@ -6,7 +6,10 @@ x-app-environment: &app-environment
   ACP_API_TOKEN: ${ACP_API_TOKEN:?Set the administrator token in .env}
   ACP_DATA_ROOT: ${ACP_DATA_ROOT:?Set an existing absolute server data root}
   ACP_DEPLOYMENT_ID: ${ACP_DEPLOYMENT_ID:-mvp}
+  ACP_HARBOR_EXECUTOR_IMAGE: ${ACP_HARBOR_EXECUTOR_IMAGE:-}
+  ACP_HARBOR_TOOLS_IMAGE: ${ACP_HARBOR_TOOLS_IMAGE:-}
   ACP_REAL_RUNS_ENABLED: ${ACP_REAL_RUNS_ENABLED:-false}
+  ACP_METER_PUBLIC_URL: ${ACP_METER_PUBLIC_URL:-https://172.17.0.1:18081}
   ACP_V2_SUBMISSIONS_ENABLED: ${ACP_V2_SUBMISSIONS_ENABLED:-false}
   ACP_ACCEPTANCE_MODE: ${ACP_ACCEPTANCE_MODE:-false}
   ACP_ACCEPTANCE_MANIFEST: ${ACP_ACCEPTANCE_MANIFEST:-}
@@ -92,20 +95,42 @@ services:
     restart: unless-stopped
     stop_grace_period: 15s
 
+  meter:
+    <<: *app
+    profiles: [metering]
+    image: ${ACP_API_IMAGE:-acp-api:mvp}
+    entrypoint: [meter]
+    networks: [backend, ingress]
+    env_file: ["${ACP_METER_ENV_FILE:-.env.meter}"]
+    volumes:
+      - meter-receipts:/var/lib/acp-meter
+      - ${ACP_METER_TLS_DIR:-./data/meter-tls}:/run/acp-meter-tls:ro
+    environment:
+      ACP_DATABASE_URL: ${ACP_DATABASE_URL}
+      ACP_DEPLOYMENT_ID: ${ACP_DEPLOYMENT_ID:-mvp}
+      ACP_METER_PROVIDER: ${ACP_METER_PROVIDER:-deepseek}
+      ACP_METER_RECEIPT_ROOT: /var/lib/acp-meter
+      ACP_METER_CREDENTIAL_REF: ${ACP_METER_CREDENTIAL_REF:-DEEPSEEK_API_KEY}
+      ACP_METER_UPSTREAM: ${ACP_METER_UPSTREAM:-https://api.deepseek.com}
+    ports:
+      - "${ACP_METER_BIND_IP:-172.17.0.1}:${ACP_METER_PORT:-18081}:8443"
+    restart: unless-stopped
+
   worker:
     <<: *app
     image: ${ACP_WORKER_IMAGE:-acp-worker:mvp}
     build:
       context: .
       dockerfile: docker/worker.Dockerfile
-    # Optional provider secrets go only to Worker. Never pass the project .env
-    # wholesale to API/seed/runner or put provider values in Compose arguments.
+    # Optional legacy v1 credentials. V2 task containers receive scoped meter tokens.
     env_file:
       - path: ${ACP_WORKER_ENV_FILE:-.env.worker}
         required: false
     environment:
       <<: *app-environment
       ACP_DOCKER_DATA_ROOT: ${ACP_DATA_ROOT:?Set a data root}
+      ACP_METER_HEALTH_URL: http://meter:8081/ready
+      ACP_METER_RECEIPT_ROOT: /var/lib/acp-meter
       ACP_RUNNER_IMAGE: ${ACP_RUNNER_IMAGE:?Set the fixed runner image ID}
       ACP_WORKER_CONCURRENCY: ${ACP_WORKER_CONCURRENCY:-2}
       ACP_EXECUTION_CAPACITY: ${ACP_EXECUTION_CAPACITY:-2}
@@ -116,6 +141,7 @@ services:
     group_add:
       - "${ACP_DOCKER_GID:?Set the host Docker socket group ID}"
     volumes:
+      - meter-receipts:/var/lib/acp-meter
       - type: bind
         source: ${ACP_DATA_ROOT:?Set a data root}
         target: ${ACP_DATA_ROOT:?Set a data root}
@@ -160,6 +186,7 @@ networks:
     labels:
       acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}
 volumes:
+  meter-receipts:
   pgdata:
     labels:
       acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}

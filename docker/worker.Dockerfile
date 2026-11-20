@@ -19,5 +19,6 @@ COPY --from=build /out/worker /usr/local/bin/worker
 # stay in the pinned executor image; controller data is never mounted there.
 COPY executor/acp_executor/__init__.py executor/acp_executor/control.py executor/acp_executor/resources.py executor/acp_executor/evidence.py executor/acp_executor/identity.py executor/acp_executor/native.py executor/acp_executor/network_pool.py executor/acp_executor/task_runtime.py executor/acp_executor/native_tool_container.py executor/acp_executor/native_command.py /opt/acp/acp_executor/
 ENV ACP_EXECUTOR_MODULE_ROOT=/opt/acp PYTHONDONTWRITEBYTECODE=1
+RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/acp-meter
 USER 10001:10001
 ENTRYPOINT ["worker"]

@@ -33,6 +33,10 @@ type Config struct {
 	V2SubmissionsEnabled     bool
 	ExecutionCapacity        int
 	GradeCapacity            int
+	MeterURL                 string
+	HarborImage              string
+	HarborToolsImage         string
+	HarborWorkerURL          string
 }
 
 var ImageID = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|[^\s]+@sha256:[0-9a-f]{64})$`)
@@ -43,6 +47,16 @@ func Load(role string) (Config, error) {
 		APIToken: os.Getenv("ACP_API_TOKEN"), DataRoot: os.Getenv("ACP_DATA_ROOT"),
 		RunnerImage: os.Getenv("ACP_RUNNER_IMAGE"), ListenAddr: env("ACP_LISTEN_ADDR", "127.0.0.1:8080")}
 	c.DeploymentID = env("ACP_DEPLOYMENT_ID", "mvp")
+	c.HarborImage = os.Getenv("ACP_HARBOR_EXECUTOR_IMAGE")
+	c.HarborToolsImage = os.Getenv("ACP_HARBOR_TOOLS_IMAGE")
+	c.HarborWorkerURL = env("ACP_HARBOR_WORKER_URL", "http://worker:8082")
+	if c.HarborToolsImage != "" && !ImageID.MatchString(c.HarborToolsImage) {
+		return Config{}, errors.New("ACP_HARBOR_TOOLS_IMAGE must be immutable")
+	}
+	if c.HarborImage != "" && !ImageID.MatchString(c.HarborImage) {
+		return Config{}, errors.New("ACP_HARBOR_EXECUTOR_IMAGE must be a fixed image ID or digest")
+	}
+	c.MeterURL = env("ACP_METER_PUBLIC_URL", "https://172.17.0.1:18081")
 	c.DockerDataRoot = env("ACP_DOCKER_DATA_ROOT", c.DataRoot)
 	c.CredentialAllowlist = env("ACP_RUNNER_CREDENTIAL_ENVS", "")
 	c.MetricsAddr = env("ACP_METRICS_ADDR", "")

@@ -106,7 +106,10 @@ def run(request, provider_path, directory):
             identity = physical_id.get()
             if not identity:
                 raise ValueError("provider transport has no physical attempt identity")
-            headers = {**encoded.headers, "X-Client-Request-Id": identity}
+            attempt, logical, retry = identity
+            headers = {**encoded.headers, "X-Client-Request-Id": attempt}
+            if config.get("metering"):
+                headers.update({"X-ACP-Logical-Id":logical, "X-ACP-Retry-Ordinal":str(retry)})
             async with super().open(encoded.model_copy(update={"headers": headers}), *args, **kwargs) as response:
                 yield response
 
@@ -168,9 +171,12 @@ def run(request, provider_path, directory):
             policy_extension=configuration.enabled, configuration_fingerprint=configuration.fingerprint)
     gateway = ToolGateway(context, tools, trace, policy)
     writer = cli._ProviderEventWriter()
+    attempts = {}
     def observe(event):
         if event.type.value == "attempt_started":
-            physical_id.set(event.attempt_id)
+            retry = attempts.get(event.request_id, 0)
+            physical_id.set((event.attempt_id, event.request_id, retry))
+            attempts[event.request_id] = retry + 1
         writer(event)
 
     runtime = AgentRuntime(provider, gateway, trace, services.store, provider_event_observer=observe)

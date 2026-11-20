@@ -7,10 +7,11 @@ build-constraints = [{ name = "setuptools", specifier = "==80.9.0" }]
 
 [[package]]
 name = "acp-executor"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "harbor" },
+    { name = "toml" },
 ]
 
 [package.dev-dependencies]
@@ -19,7 +20,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "harbor", specifier = "==0.25.0" }]
+requires-dist = [
+    { name = "harbor", specifier = "==0.25.0" },
+    { name = "toml", specifier = "==0.10.2" },
+]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = "==8.4.2" }]

@@ -27,11 +27,16 @@ type Service struct {
 	AcceptanceManifest       *domain.AcceptancePlan
 	AcceptanceManifestSHA256 string
 	V2SubmissionsDisabled    bool
+	MeterURL, meterKey       string
+	HarborImage              string
+	HarborToolsImage         string
+	HarborBridge             HarborBridge
 }
 
 func New(c config.Config, pool *pgxpool.Pool) *Service {
 	return &Service{
-		Pool: pool, DataRoot: c.DataRoot, DeploymentID: c.DeploymentID,
+		Pool: pool, DataRoot: c.DataRoot, DeploymentID: c.DeploymentID, MeterURL: c.MeterURL, meterKey: c.APIToken, HarborImage: c.HarborImage, HarborToolsImage: c.HarborToolsImage,
+		HarborBridge:    remoteHarborBridge(c.HarborWorkerURL, c.APIToken),
 		RealRunsEnabled: c.RealRunsEnabled, V2SubmissionsDisabled: !c.V2SubmissionsEnabled,
 		AcceptanceMode: c.AcceptanceMode, AcceptanceManifest: c.AcceptanceManifest,
 		AcceptanceManifestSHA256: c.AcceptanceManifestSHA256,

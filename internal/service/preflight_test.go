@@ -122,6 +122,7 @@ func TestPreflightGates(t *testing.T) {
 func TestAcceptanceIsNarrowException(t *testing.T) {
 	d, in, now := catalogFixture(t)
 	p := &d.profiles[0]
+	p.Config.Metering = &domain.Metering{URL: "https://meter", Tariff: domain.Tariff{Revision: "test", Currency: "USD", Input: "1", Cached: "0", Output: "1", FX: "1", FXRevision: "test", Window: "all"}}
 	p.SourceKind = "real"
 	p.Config.AgentKind = "codex"
 	p.Config.PermissionMode = "codex_exec"
@@ -136,7 +137,7 @@ func TestAcceptanceIsNarrowException(t *testing.T) {
 	prep.Evidence.Connectivity = "reachable"
 	d.readiness[p.ID].PreparationSHA256 = preparationHash(prep)
 	manifest := &domain.AcceptancePlan{SchemaVersion: "2.0", DeploymentID: "acceptance-fixture", DatasetVersionID: in.DatasetVersionID, ManifestSHA256: d.datasets[0].ManifestSHA256, Profiles: []domain.AcceptanceProfile{{ID: p.ID, ConfigSHA256: p.ConfigSHA256}}, CaseIDs: in.CaseIDs}
-	s := &Service{RealRunsEnabled: true, AcceptanceMode: true, DeploymentID: manifest.DeploymentID, AcceptanceManifest: manifest, AcceptanceManifestSHA256: strings.Repeat("a", 64)}
+	s := &Service{MeterURL: "https://meter", RealRunsEnabled: true, AcceptanceMode: true, DeploymentID: manifest.DeploymentID, AcceptanceManifest: manifest, AcceptanceManifestSHA256: strings.Repeat("a", 64)}
 	if out := s.checkPreflight(in, d, now); out.Ready || !hasIssue(out, "template_unverified") {
 		t.Fatal(out)
 	}
@@ -194,6 +195,44 @@ func TestNativeWallBudgetFollowsSelectedRegressionCase(t *testing.T) {
 	}
 	d.profiles[0].Config.Budget.HardMS = 9_000_000
 	if result := s.checkPreflight(in, d, now); !result.Ready {
+		t.Fatal(result)
+	}
+}
+
+func TestRegressionPreflightUsesPhysicalDatasetReadiness(t *testing.T) {
+	d, in, now := catalogFixture(t)
+	p := &d.profiles[0]
+	p.SourceKind = "real"
+	p.Config.AgentKind, p.Config.PermissionMode = "codex", "codex_exec"
+	p.Config.Versions.Adapter = "acp-codex-swe-rebench-0.169.0-1"
+	p.Config.Provider, p.Config.Model, p.Config.CredentialRef = "fixture", "fixture-model", "FIXTURE_API_KEY"
+	p.Config.Metering = &domain.Metering{URL: "https://meter", Tariff: domain.Tariff{Revision: "test", Currency: "USD", Input: "1", Cached: "0", Output: "1", FX: "1", FXRevision: "test", Window: "all"}}
+	prep := d.preparations[p.ID]
+	prep.State, prep.Evidence.Source, prep.Evidence.Connectivity = "verified", "scripted_endpoint", "reachable"
+	prep.Evidence.Versions = p.Config.Versions
+	prep.Evidence.DatasetManifestSHA256s = nil
+	d.readiness[p.ID].PreparationSHA256 = preparationHash(prep)
+
+	origin := d.datasets[0]
+	origin.ID = "10000000-0000-4000-8000-000000000007"
+	regression := &d.datasets[0]
+	regression.Role = domain.RegressionRole
+	regression.ManifestSHA256 = strings.Repeat("a", 64)
+	caseID := in.CaseIDs[0]
+	regression.Members = map[string]domain.RegressionMember{
+		caseID: {TaskDatasetVersionID: origin.ID, TaskManifestSHA256: origin.ManifestSHA256},
+	}
+	d.datasets = append(d.datasets, origin)
+	physical := [3]string{origin.ID, p.ID, caseID}
+	d.members = map[[3]string]bool{physical: true}
+	d.healthy = map[[3]string]bool{physical: true}
+
+	s := &Service{MeterURL: "https://meter", RealRunsEnabled: true, HarborImage: "sha256:" + strings.Repeat("b", 64)}
+	if result := s.checkPreflight(in, d, now); !result.Ready {
+		t.Fatal(result.Errors)
+	}
+	delete(d.healthy, physical)
+	if result := s.checkPreflight(in, d, now); !hasIssue(result, "selected_resources_unavailable") {
 		t.Fatal(result)
 	}
 }

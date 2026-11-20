@@ -99,7 +99,7 @@ def test_codex_does_not_infer_cancel_from_exit_code_or_warning():
 def test_corrupt_middle_jsonl_is_rejected(tmp_path):
     path = tmp_path / "broken.jsonl"
     path.write_text('{}\n{broken\n{}\n')
-    with pytest.raises(EvidenceError, match="middle"):
+    with pytest.raises(EvidenceError, match="corrupt native record"):
         jsonl(path)
 
 

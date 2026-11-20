@@ -47,11 +47,20 @@ func NewWorkerClient(pool *pgxpool.Pool, executor Executor, concurrency int, dep
 	c.Queues = map[string]river.QueueConfig{name: {MaxWorkers: concurrency}}
 	c.Workers = river.NewWorkers()
 	river.AddWorker(c.Workers, &ExecuteAttemptWorker{Executor: executor})
+	if p, ok := executor.(ResourcePreparer); ok {
+		river.AddWorker(c.Workers, &preparationWorker{preparer: p})
+	}
 	if v2, ok := executor.(ExecutorV2); ok {
 		river.AddWorker(c.Workers, &ExecuteAttemptV2Worker{Executor: v2})
 	}
 	if grader, ok := executor.(Grader); ok {
 		river.AddWorker(c.Workers, &GradeWorker{Grader: grader})
+	}
+	if backend, ok := executor.(UsageReconciler); ok {
+		river.AddWorker(c.Workers, &usageWorker{backend: backend})
+		c.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(river.PeriodicInterval(time.Minute), func() (river.JobArgs, *river.InsertOpts) {
+			return UsageArgs{}, &river.InsertOpts{Queue: name}
+		}, &river.PeriodicJobOpts{RunOnStart: true})}
 	}
 	return river.NewClient(riverpgxv5.New(pool), c)
 }

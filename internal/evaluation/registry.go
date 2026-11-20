@@ -23,6 +23,18 @@ const RulesRevision = "acp-rules-4"
 // Updated alongside the pinned Python implementation; checked again in-container.
 const RulesSHA256 = "c60b0f87ccaeecba1e1bbd96215a1eb23e5cce8cea6aa45ee3485d967ad94479"
 
+const MetricPagesSHA256 = "95dc9bb678d1674a001d1a06b707dd881868c73a117b3bca2d334f9e35efe318"
+
+// PagedRules pins the external score transport as well as the underlying rule set.
+func PagedRules(image string) domain.EvaluatorRevision {
+	e := Rules(image)
+	e.Revision = "acp-rules-5-" + domain.SHA256([]byte(image + MetricPagesSHA256 + RulesSHA256 + string(e.Requirements)))[:20]
+	e.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("acp/"+e.Revision)).String()
+	e.CodeSHA256 = MetricPagesSHA256
+	e.Config, _ = json.Marshal(map[string]any{"mode": "trace_rule", "tool_schemas": map[string]any{}, "rules_sha256": RulesSHA256, "transport": runner.MetricPagesSchema})
+	return e
+}
+
 // Newest first. Each implementation can run only in its registered executor image.
 var RuleCodeHashes = []string{
 	RulesSHA256,
@@ -68,10 +80,22 @@ func SupportsRuleATIF(requirements json.RawMessage, schema string) bool {
 type VerifierConfig struct {
 	Mode                 string `json:"mode"`
 	RewardMapping        string `json:"reward_mapping"`
+	PassMapping          string `json:"pass_mapping"`
 	SourceSHA256         string `json:"source_sha256"`
 	TaskPath             string `json:"task_path"`
 	BaselineSHA256       string `json:"baseline_sha256"`
 	ReplayIdentitySHA256 string `json:"replay_identity_sha256"`
+}
+
+func (c VerifierConfig) binaryPassRegistered() bool {
+	return c.RewardMapping == "binary_reward_v1" || c.RewardMapping == domain.HarborRewards && c.PassMapping == "binary_reward_v1"
+}
+
+// The experiment's immutable verifier revision determines applicability before
+// any attempt has completed, and regardless of the selected grade's outcome.
+func HarborPassNotApplicable(e domain.EvaluatorRevision) bool {
+	var c VerifierConfig
+	return json.Unmarshal(e.Config, &c) == nil && c.RewardMapping == domain.HarborRewards && !c.binaryPassRegistered()
 }
 
 func Verifier(e domain.EvaluatorRevision) (c VerifierConfig, err error) {
@@ -95,22 +119,29 @@ type VerifierRecord struct {
 	Measurements  map[string]int64            `json:"measurements"`
 	ErrorCategory *string                     `json:"error_category"`
 	NativeType    string                      `json:"native_type,omitempty" contract:"optional"`
+	ErrorStage    string                      `json:"error_stage,omitempty" contract:"optional"`
+	PrimaryError  string                      `json:"primary_error,omitempty" contract:"optional"`
 }
 
 func ImportVerifier(run runner.RunV2, e domain.EvaluatorRevision, record []byte, artifact domain.ArtifactV2) (runner.EvaluationV2, error) {
 	v := runner.EvaluationV2{GradeRunID: run.InitialGradeID, State: domain.Succeeded, Scores: []domain.Score{}}
 	var r VerifierRecord
-	var config struct {
-		RewardMapping string `json:"reward_mapping"`
-		PassMapping   string `json:"pass_mapping"`
-	}
+	var config VerifierConfig
 	_ = json.Unmarshal(e.Config, &config)
 	contract, schema := "binary_reward_v1", "acp.verifier/1"
 	if config.RewardMapping == domain.HarborRewards {
 		contract, schema = domain.HarborRewards, "acp.verifier/2"
 	}
-	if domain.DecodeStrict(record, &r) != nil || r.Schema != schema || r.Revision != e.Name+"@"+e.Revision || r.Contract != contract {
+	if err := domain.DecodeStrict(record, &r); err != nil || r.Revision != e.Name+"@"+e.Revision || r.Contract != contract {
 		return v, errors.New("verifier report binding mismatch")
+	}
+	if r.Schema == "acp.verifier/3" && contract == domain.HarborRewards && r.State == "failed" && r.Rewards == nil && r.ErrorCategory != nil && *r.ErrorCategory == "resource_error" && domain.OneOf(r.ErrorStage, "preparing", "cleanup") {
+		v.State = domain.Failed
+		v.Error = &runner.ProtocolErrorV2{Category: "resource_error", Stage: r.ErrorStage, NativeType: r.NativeType, Message: "verifier did not start: " + r.PrimaryError}
+		return v, nil
+	}
+	if r.Schema != schema || r.ErrorStage != "" || r.PrimaryError != "" {
+		return v, errors.New("invalid verifier record version")
 	}
 	if r.State != "succeeded" || r.Rewards == nil {
 		v.State = domain.Failed
@@ -130,8 +161,7 @@ func ImportVerifier(run runner.RunV2, e domain.EvaluatorRevision, record []byte,
 		return v, errors.New("verifier verdict disagrees with rewards")
 	}
 	status, reason, value, pointer := "not_supported", "reward_mapping_unregistered", json.RawMessage("null"), "/rewards"
-	registeredBinary := config.RewardMapping == "binary_reward_v1" || (config.RewardMapping == domain.HarborRewards && config.PassMapping == "binary_reward_v1")
-	if binary && registeredBinary {
+	if binary && config.binaryPassRegistered() {
 		status, reason, value, pointer = "valid", "", json.RawMessage("false"), "/rewards/reward"
 		if reward == 1 {
 			value = json.RawMessage("true")

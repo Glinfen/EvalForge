@@ -176,6 +176,13 @@ func (s *Service) GuardExecutionV2(ctx context.Context, e runner.ExecutionV2, ac
 		st := store.New(tx)
 		if fresh {
 			err = st.FixLaunchV2(ctx, current)
+			if err == nil && current.Run.Owner.Kind == "attempt" && current.Run.Snapshot.SourceKind == "real" {
+				var token string
+				token, err = s.OperationCredential(current)
+				if err == nil {
+					err = st.EnrollUsage(ctx, current.Run.Owner, current.Run.Snapshot.Config, token)
+				}
+			}
 		} else {
 			err = st.SealOwnerV2(ctx, current.Run.Owner)
 		}

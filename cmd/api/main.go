@@ -55,7 +55,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Addr: c.ListenAddr, Handler: app.Handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: c.ListenAddr, Handler: app.Handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 160 * time.Second, IdleTimeout: 60 * time.Second}
 	webRoot := os.Getenv("ACP_WEB_ROOT")
 	if webRoot == "" {
 		webRoot = "/opt/acp/web"

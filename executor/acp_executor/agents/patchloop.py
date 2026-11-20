@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import time
+import threading
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.installed.base import NonZeroAgentExitCodeError
@@ -13,7 +14,7 @@ from harbor.agents.capabilities import AgentCapabilities
 from harbor.trial.errors import AgentTimeoutError
 
 from acp_executor.evidence import read_json
-from acp_executor.native_tool_container import command_bridge, create_tool_container
+from acp_executor.native_tool_container import ToolCleanupError, ToolSetupError, command_bridge, create_tool_container
 from acp_executor.task_runtime import EVALUATION_ADAPTERS, MAIN_EVAL_ADAPTER
 
 
@@ -41,6 +42,7 @@ class PatchLoop(BaseAgent):
         super().__init__(**kwargs)
         self.config, self.binding, self.recipe = acp_config, acp_binding, acp_recipe
         self.runtime_timeout_sec = acp_config["budget"]["agent_ms"] / 1000
+        self.setup_timeout_sec = self.hard_deadline = float("inf")
         self.attestation = None
         self.tool_container = None
         self.command_client_uid = 10001
@@ -57,6 +59,7 @@ class PatchLoop(BaseAgent):
                 "agent_timeout_sec": self.runtime_timeout_sec}
 
     async def setup(self, environment):
+        deadline = min(self.hard_deadline, time.monotonic() + self.setup_timeout_sec)
         self.attestation = None
         attestation = None
         if self.config["versions"]["adapter"] in EVALUATION_ADAPTERS:
@@ -82,7 +85,14 @@ class PatchLoop(BaseAgent):
             if identity.return_code or not (identity.stdout or "").strip().isdecimal():
                 raise PatchLoopFailure("native agent user could not be resolved")
             self.command_client_uid = int(identity.stdout.strip())
-            self.tool_container = await asyncio.to_thread(create_tool_container, environment)
+            cancelled = threading.Event()
+            try:
+                self.tool_container = await asyncio.to_thread(create_tool_container, environment, deadline,
+                                                              cancelled, self.hard_deadline)
+            except Exception as exc:
+                raise ToolSetupError("owned tool preparation failed") from exc
+            finally:
+                cancelled.set()
         async with command_bridge(self.tool_container, self.logs_dir, self.command_client_uid):
             result = await environment.exec(command)
         if result.return_code:
@@ -114,9 +124,11 @@ class PatchLoop(BaseAgent):
                 # Harbor fires AGENT_END and snapshots the workspace immediately
                 # after cancellation. Let the parent reap the already bounded child first.
                 try:
-                    await asyncio.wait_for(command, timeout=15)
-                except (TimeoutError, RuntimeError):
-                    pass
+                    await asyncio.wait_for(command, timeout=min(15, max(0, self.hard_deadline - time.monotonic())))
+                except (TimeoutError, RuntimeError) as exc:
+                    # task_runtime writes this only after reaping its child process group.
+                    if not (self.logs_dir / "acp-result.json").is_file():
+                        raise ToolCleanupError("CancelledError") from exc
                 raise
         else:
             result = await environment.exec(runtime_command("patchloop", request), env={name: secret}, timeout_sec=seconds)

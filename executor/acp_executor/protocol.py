@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_PROTOCOL_BYTES = 1024 * 1024
 MAX_RAW_TRACE_BYTES = 64 * 1024 * 1024
@@ -185,16 +185,43 @@ class ModelParameters(StrictModel):
     reasoning_effort: Literal["", "none", "minimal", "low", "medium", "high", "xhigh"]
 
 
+class Tariff(StrictModel):
+    revision: str
+    currency: str
+    input: str
+    cached: str
+    output: str
+    fx: str
+    fx_revision: str
+    window: Literal["all", "deepseek_cn_offpeak"]
+
+
+class Metering(StrictModel):
+    url: str
+    ca_pem: str | None = Field(default=None, max_length=16384, exclude_if=lambda value: value is None)
+    tariff: Tariff
+    include_usage: bool
+
+
+class NativeAgentBinding(StrictModel):
+    name: str
+    adapter_sha256: str
+    wire: Literal["chat", "responses"]
+    options: dict[str, Any]
+
+
 class Profile(StrictModel):
+    harbor_agent: NativeAgentBinding | None = None
+    metering: Metering | None = None
     schema_version: Literal["2.0"]
-    agent_kind: Literal["fake", "codex", "patchloop"]
+    agent_kind: str
     versions: Versions
     executor_image: str
     model: str
     model_parameters: ModelParameters
     provider: str
     credential_ref: str
-    permission_mode: Literal["autonomous", "codex_exec", "sandboxed_benchmark_v1"]
+    permission_mode: Literal["autonomous", "codex_exec", "sandboxed_benchmark_v1","harbor_unattended_v1"]
     network: bool
     capabilities: Capabilities
     budget: Budget
@@ -224,6 +251,13 @@ class Snapshot(StrictModel):
     def validate_snapshot(self):
         _require(_id(self.dataset_version_id) and _id(self.profile_id) and _hash(self.manifest_sha256) and _hash(self.source_sha256), "invalid snapshot identity")
         c = self.config
+        if c.harbor_agent is not None:
+            b = c.harbor_agent
+            _require(self.source_kind=="real" and c.agent_kind==b.name and c.versions.adapter=="harbor-installed-1"
+                     and bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]*", b.name)) and _hash(b.adapter_sha256)
+                     and b.name not in {"fake","codex","patchloop","oracle","nop"}, "invalid Harbor binding")
+        else:
+            _require(c.agent_kind in {"fake","codex","patchloop"}, "unregistered agent")
         _require(_image(c.executor_image), "fixed executor image required")
         if self.source_kind == "fake":
             _require(c.agent_kind == "fake" and not (c.model or c.provider or c.credential_ref), "fake cannot load credentials")
@@ -231,7 +265,7 @@ class Snapshot(StrictModel):
             _require(c.agent_kind != "fake" and all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}", v) for v in (c.model, c.provider)) and re.fullmatch(r"[A-Z][A-Z0-9_]*_(API_KEY|TOKEN)", c.credential_ref), "invalid real profile")
         t = self.case
         _require(t.id and t.instruction and _hash(t.baseline_sha256) and _image(t.environment_image) and t.verifier_revision and _path(t.task_path), "invalid case")
-        _require(hashlib.sha256(canonical_json(c.model_dump())).hexdigest() == self.config_sha256, "profile hash mismatch")
+        _require(hashlib.sha256(canonical_json(c.model_dump(exclude_none=True))).hexdigest() == self.config_sha256, "profile hash mismatch")
         return self
 
 
@@ -271,8 +305,19 @@ class Run(StrictModel):
         for e in self.evidence:
             _require(e.id not in evidence_hashes or evidence_hashes[e.id] == e.sha256, "conflicting input artifact hashes")
             evidence_hashes[e.id] = e.sha256
-        _require(self.executor_image == self.snapshot.config.executor_image and self.required_versions == self.snapshot.config.versions, "version mismatch")
+        node_map = (self.grading or {}).get("node_map")
+        if node_map is not None:
+            g = self.grading
+            _require(set(node_map) == {"schema", "count", "sha256"} and node_map["schema"] == "acp.metric-pages/1"
+                     and type(node_map["count"]) is int and node_map["count"] >= 0 and re.fullmatch(r"[0-9a-f]{64}", node_map["sha256"])
+                     and g["mode"] == "trace_rule" and not g["nodes"] and g["trace"]["attempt_id"] == self.attempt_id
+                     and self.executor_image == g["evaluator"]["image"], "invalid paged rule binding")
+        _require((node_map is not None or self.executor_image == self.snapshot.config.executor_image) and self.required_versions == self.snapshot.config.versions, "version mismatch")
         wire = self.model_dump()
+        if self.snapshot.config.metering is None:
+            wire["snapshot"]["config"].pop("metering")
+        if self.snapshot.config.harbor_agent is None:
+            wire["snapshot"]["config"].pop("harbor_agent")
         if self.grading is None:
             wire.pop("grading")
         else:

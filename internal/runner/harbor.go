@@ -65,6 +65,7 @@ type Harbor struct {
 	Guard                  GuardV2
 	RealRunsEnabled        bool
 	CredentialAllowlist    map[string]bool
+	OperationCredential    func(ExecutionV2) (string, error)
 	// A short subprocess reuses TASK-01's audited inventory/cleanup. No Harbor
 	// dependency is loaded in the worker; the helper only imports Python stdlib.
 	Control      func(context.Context, []byte) ([]byte, error)
@@ -111,13 +112,20 @@ func (h *Harbor) operation(ctx context.Context, e ExecutionV2, action string) (O
 		Launch      *LaunchV2         `json:"launch,omitempty"`
 		Credentials map[string]string `json:"credentials,omitempty"`
 	}{Action: action, DataRoot: h.DataRoot, Deployment: h.DeploymentID, Run: e.Run, Launch: e.Launch}
-	if action == "create" && e.Run.Owner.Kind == "attempt" && e.Run.Snapshot.SourceKind == "real" {
+	realAttempt := e.Run.Owner.Kind == "attempt" && e.Run.Snapshot.SourceKind == "real"
+	if realAttempt && (action == "create" || action == "start") && !domain.EvaluationModeConfigured(e.Run.Snapshot.Config) {
+		return ObservationV2{}, errors.New("evaluation_mode_required")
+	}
+	if action == "create" && realAttempt {
 		name := e.Run.Snapshot.Config.CredentialRef
-		if !h.RealRunsEnabled || !h.CredentialAllowlist[name] || os.Getenv(name) == "" {
-			return ObservationV2{}, errors.New("registered agent credential is unavailable")
+		if !h.RealRunsEnabled || !h.CredentialAllowlist[name] || h.OperationCredential == nil || e.Run.Snapshot.Config.Metering == nil {
+			return ObservationV2{}, errors.New("registered metering route is unavailable")
 		}
-		// Transient stdin only. Credentials never enter run.json, plans, or SQL.
-		req.Credentials = map[string]string{name: os.Getenv(name)}
+		token, err := h.OperationCredential(e)
+		if err != nil {
+			return ObservationV2{}, err
+		}
+		req.Credentials = map[string]string{name: token}
 	}
 	raw, err := json.Marshal(req)
 	if err != nil {

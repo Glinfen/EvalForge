@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // Administrator ceilings are shared by profile validation and River timing.
 const (
@@ -32,18 +35,26 @@ type ModelParameters struct {
 	ReasoningEffort string `json:"reasoning_effort"`
 }
 type ProfileConfigV2 struct {
-	SchemaVersion   string          `json:"schema_version"`
-	AgentKind       string          `json:"agent_kind"`
-	Versions        Versions        `json:"versions"`
-	ExecutorImage   string          `json:"executor_image"`
-	Model           string          `json:"model"`
-	ModelParameters ModelParameters `json:"model_parameters"`
-	Provider        string          `json:"provider"`
-	CredentialRef   string          `json:"credential_ref"`
-	PermissionMode  string          `json:"permission_mode"`
-	Network         bool            `json:"network"`
-	Capabilities    Capabilities    `json:"capabilities"`
-	Budget          BudgetV2        `json:"budget"`
+	HarborAgent     *NativeAgentBinding `json:"harbor_agent,omitempty" contract:"optional"`
+	Metering        *Metering           `json:"metering,omitempty" contract:"optional"`
+	SchemaVersion   string              `json:"schema_version"`
+	AgentKind       string              `json:"agent_kind"`
+	Versions        Versions            `json:"versions"`
+	ExecutorImage   string              `json:"executor_image"`
+	Model           string              `json:"model"`
+	ModelParameters ModelParameters     `json:"model_parameters"`
+	Provider        string              `json:"provider"`
+	CredentialRef   string              `json:"credential_ref"`
+	PermissionMode  string              `json:"permission_mode"`
+	Network         bool                `json:"network"`
+	Capabilities    Capabilities        `json:"capabilities"`
+	Budget          BudgetV2            `json:"budget"`
+}
+type NativeAgentBinding struct {
+	Name          string          `json:"name"`
+	AdapterSHA256 string          `json:"adapter_sha256"`
+	Wire          string          `json:"wire"`
+	Options       json.RawMessage `json:"options"`
 }
 type ProfileV2 struct {
 	ID           string          `json:"id"`
@@ -62,6 +73,12 @@ func (v Versions) Validate() error {
 	return nil
 }
 func (c ProfileConfigV2) Validate(kind string) error {
+	if c.HarborAgent != nil && (kind != "real" || !RegisteredAgent(c)) {
+		return fmt.Errorf("invalid native Harbor binding or options")
+	}
+	if c.Metering != nil && (kind != "real" || !c.Metering.Valid()) {
+		return fmt.Errorf("invalid metering route or tariff")
+	}
 	if !OneOf(c.ModelParameters.ReasoningEffort, "", "none", "minimal", "low", "medium", "high", "xhigh") {
 		return fmt.Errorf("unsupported reasoning effort")
 	}
@@ -88,7 +105,7 @@ func (c ProfileConfigV2) Validate(kind string) error {
 			return fmt.Errorf("fake cannot load provider credentials")
 		}
 	} else if kind == "real" {
-		if c.AgentKind != "codex" && c.AgentKind != "patchloop" {
+		if c.AgentKind != "codex" && c.AgentKind != "patchloop" && !RegisteredAgent(c) {
 			return fmt.Errorf("unknown agent kind")
 		}
 		if !identifier.MatchString(c.Provider) || !identifier.MatchString(c.Model) || !credentialName.MatchString(c.CredentialRef) {

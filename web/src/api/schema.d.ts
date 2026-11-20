@@ -360,6 +360,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v2/attempts/{id}/usage": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["get-attempt-usage"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v2/bad-cases": {
     parameters: {
       query?: never;
@@ -552,6 +568,38 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v2/harbor/catalog": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["harbor-catalog"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/harbor/members": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["list-harbor-members"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v2/preflight": {
     parameters: {
       query?: never;
@@ -562,6 +610,70 @@ export interface paths {
     get?: never;
     put?: never;
     post: operations["preflight-v2"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/preparations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["confirm-preparation"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/preparations/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["preview-preparation"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/preparations/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["get-preparation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v2/preparations/{id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["cancel-preparation"];
     delete?: never;
     options?: never;
     head?: never;
@@ -716,6 +828,7 @@ export interface components {
     };
     AssessmentItem: {
       attempt_id: string;
+      binary_pass_not_applicable?: boolean;
       cancelled: boolean;
       case_id: string;
       case_revision: string;
@@ -728,11 +841,13 @@ export interface components {
       error_source: string;
       input_sha256: string;
       interventions: components["schemas"]["Intervention"][] | null;
+      ledger_cost?: components["schemas"]["Cost"];
       metrics: components["schemas"]["MetricSelection"][] | null;
       missing_reason: string;
       normal_completion: boolean;
       /** Format: int64 */
       ordinal: number;
+      performance?: components["schemas"]["AttemptPerformance"];
       profile_id: string;
       /** Format: int64 */
       repeat_index: number;
@@ -746,6 +861,9 @@ export interface components {
       cutoff: string;
       dataset?: components["schemas"]["DatasetSelection"];
       experiment_id: string;
+      harbor_metrics?: {
+        [key: string]: components["schemas"]["HarborMetricSet"];
+      };
       items: components["schemas"]["AssessmentItem"][] | null;
       operations: components["schemas"]["Operation"][] | null;
       partial: boolean;
@@ -754,6 +872,7 @@ export interface components {
       /** Format: int64 */
       repeat_count?: number;
       repeat_policy?: components["schemas"]["RepeatPolicy"];
+      request_ledger?: boolean;
       rules_version: string;
       schema: string;
       selection_policy: string;
@@ -790,6 +909,20 @@ export interface components {
       reason?: string;
       /** Format: uuid */
       sample_id: string;
+    };
+    AttemptPerformance: {
+      price_revision?: string;
+      request_population_complete: boolean;
+      request_source: string;
+      requests?: components["schemas"]["RequestObservation"][] | null;
+      reward_evidence?: string;
+      rewards?: {
+        [key: string]: unknown;
+      };
+      stage_evidence?: string;
+      stages_ms: {
+        [key: string]: number;
+      };
     };
     AttemptSummary: {
       /** Format: date-time */
@@ -1239,7 +1372,8 @@ export interface components {
       case_id: string;
       case_revision: string;
       /** @enum {string} */
-      classification: "all_pass" | "all_fail" | "mixed" | "incomplete";
+      classification:
+        "all_pass" | "all_fail" | "mixed" | "incomplete" | "not_applicable";
       complete_cost_usd: components["schemas"]["RepeatRange"];
       end_to_end_ms: components["schemas"]["RepeatRange"];
       /** Format: int64 */
@@ -1369,6 +1503,18 @@ export interface components {
       n_total: number;
       /** Format: int64 */
       unknown_units: number | null;
+    };
+    Counters: {
+      /** Format: int64 */
+      cache_write?: number;
+      /** Format: int64 */
+      cached?: number;
+      /** Format: int64 */
+      input?: number;
+      /** Format: int64 */
+      output?: number;
+      /** Format: int64 */
+      reasoning?: number;
     };
     Created: {
       /**
@@ -1664,6 +1810,51 @@ export interface components {
       state: string;
       trigger: string;
     };
+    HarborCatalogPage: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/HarborCatalogPage.json
+       */
+      readonly $schema?: string;
+      harbor_version: string;
+      items: components["schemas"]["HarborEntry"][] | null;
+      /** Format: int64 */
+      total: number;
+    };
+    HarborDatasetRef: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/HarborDatasetRef.json
+       */
+      readonly $schema?: string;
+      name: string;
+      source: string;
+      version: string;
+    };
+    HarborEntry: {
+      adapter_sha256?: string;
+      connectivity?: string;
+      credentials?: string[] | null;
+      description?: string;
+      evaluation_mode_configured?: boolean;
+      id?: string;
+      kind: string;
+      /** Format: int64 */
+      members?: number;
+      name: string;
+      options?: unknown;
+      preparation?: string;
+      reason?: string;
+      /** Format: date-time */
+      refreshed_at?: string;
+      resource_state?: string;
+      source: string;
+      state: string;
+      version: string;
+      wire_formats?: string[] | null;
+    };
     HarborInventory: {
       members: components["schemas"]["HarborMember"][] | null;
       revision?: string;
@@ -1681,6 +1872,76 @@ export interface components {
       upstream_ref?: string;
       verifier_mode?: string;
     };
+    HarborMembers: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/HarborMembers.json
+       */
+      readonly $schema?: string;
+      case_ids: string[] | null;
+      revision: string;
+    };
+    HarborMetricResult: {
+      reason?: string;
+      status: string;
+      type: string;
+      value?: {
+        [key: string]: number;
+      };
+    };
+    HarborMetricSet: {
+      config: unknown[] | null;
+      harbor_version: string;
+      metrics: components["schemas"]["HarborMetricResult"][] | null;
+      revision: string;
+      source: string;
+      /** Format: int64 */
+      total: number;
+      /** Format: int64 */
+      valid: number;
+    };
+    HarborPreview: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/HarborPreview.json
+       */
+      readonly $schema?: string;
+      items: components["schemas"]["HarborResource"][] | null;
+      plan_sha256: string;
+      revision: string;
+      selection: components["schemas"]["HarborSelection"];
+    };
+    HarborResource: {
+      agent?: string;
+      case_id: string;
+      image_sources?: {
+        [key: string]: string;
+      };
+      key: string;
+      kind: string;
+      /** Format: int64 */
+      known_bytes: number | null;
+      reason: string;
+      resolved?: string;
+      resolved_verifier?: string;
+      state: string;
+    };
+    HarborSelection: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/HarborSelection.json
+       */
+      readonly $schema?: string;
+      case_ids?: string[] | null;
+      name: string;
+      profile_ids: string[] | null;
+      resolved_revision?: string;
+      source: string;
+      version: string;
+    };
     HealthOutputBody: {
       /**
        * Format: uri
@@ -1689,6 +1950,32 @@ export interface components {
        */
       readonly $schema?: string;
       status: string;
+    };
+    HistoricalLine: {
+      estimated_usd?: string;
+      logical_request_id?: string;
+      native_id: string;
+      source_sha256: string;
+      tokens: components["schemas"]["Counters"];
+    };
+    HistoricalUsage: {
+      agent: string;
+      atif_sha256?: string;
+      attempt_id: string;
+      case_id: string;
+      evidence_gaps?: string[] | null;
+      initial_grade_sha256: string;
+      known_usd?: string;
+      native_tokens: components["schemas"]["Counters"];
+      /** Format: int64 */
+      observed_requests: number;
+      physical_evidence?: components["schemas"]["HistoricalLine"][] | null;
+      price_revision?: string;
+      reason: string;
+      replay_sha256?: string;
+      rollout_sha256?: string;
+      score_disposition?: string;
+      usage_scope?: string;
     };
     InputSummary: {
       budget: components["schemas"]["Budget"];
@@ -1795,6 +2082,31 @@ export interface components {
         [key: string]: number;
       };
     };
+    PerformanceMetric: {
+      attempt_ids: string[] | null;
+      /** Format: int64 */
+      attempts_with_unknown_population: number;
+      decimal?: string;
+      /** Format: int64 */
+      denominator: number;
+      distribution?: components["schemas"]["Distribution"];
+      kind: string;
+      /** Format: int64 */
+      numerator: number;
+      reasons: {
+        [key: string]: number;
+      };
+      statuses: {
+        [key: string]: number;
+      };
+      /** Format: int64 */
+      total: number;
+      unit: string;
+      /** Format: int64 */
+      valid: number;
+      /** Format: double */
+      value: number | null;
+    };
     PlannedEvaluator: {
       case_id: string;
       code_sha256: string;
@@ -1847,6 +2159,61 @@ export interface components {
       scope: string[] | null;
       source_kind: string;
       warnings: components["schemas"]["CheckIssue"][] | null;
+    };
+    PreparationAccepted: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/PreparationAccepted.json
+       */
+      readonly $schema?: string;
+      /** Format: uuid */
+      id: string;
+    };
+    PreparationConfirm: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/PreparationConfirm.json
+       */
+      readonly $schema?: string;
+      draft?: components["schemas"]["PreparationDraft"];
+      plan_sha256: string;
+    };
+    PreparationDraft: {
+      name?: string;
+      protocol?: components["schemas"]["Protocol"];
+      /** Format: int64 */
+      repeat_count?: number;
+    };
+    PreparationProgress: {
+      case_id: string;
+      /** Format: int64 */
+      downloaded_task_bytes: number | null;
+      verified: boolean;
+    };
+    PreparationView: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/PreparationView.json
+       */
+      readonly $schema?: string;
+      /** Format: int64 */
+      completed: number;
+      dataset_id?: string;
+      experiment_id?: string;
+      /** Format: uuid */
+      id: string;
+      items: components["schemas"]["PreparationProgress"][] | null;
+      plan_sha256: string;
+      reason?: string;
+      selection: components["schemas"]["HarborSelection"];
+      state: string;
+      /** Format: int64 */
+      total: number;
+      /** Format: date-time */
+      updated_at: string;
     };
     Problem: {
       /**
@@ -2027,6 +2394,29 @@ export interface components {
       items: components["schemas"]["SealedReport"][] | null;
       next_cursor?: string;
     };
+    RequestObservation: {
+      /** Format: int64 */
+      cache_write?: number;
+      /** Format: int64 */
+      cached?: number;
+      evidence_sha256?: string;
+      /** Format: int64 */
+      first_output_delta_ms?: number;
+      id: string;
+      /** Format: int64 */
+      input?: number;
+      outcome?: string;
+      /** Format: int64 */
+      output?: number;
+      /** Format: int64 */
+      reasoning?: number;
+      /** Format: int64 */
+      request_ms?: number;
+      /** Format: int64 */
+      retry_ordinal?: number;
+      /** Format: int64 */
+      revision?: number;
+    };
     Result: {
       agent_outcome: string | null;
       artifacts: components["schemas"]["Artifact"][] | null;
@@ -2162,6 +2552,9 @@ export interface components {
       other_operation_costs: {
         [key: string]: components["schemas"]["Cost"];
       };
+      performance?: {
+        [key: string]: components["schemas"]["PerformanceMetric"];
+      };
       planned_pass_rate: components["schemas"]["Rate"];
       provisional_planned_pass_rate: components["schemas"]["Rate"];
       repeats?: components["schemas"]["RepeatSummary"];
@@ -2174,6 +2567,16 @@ export interface components {
       step_id: string;
       trace_revision_id: string;
       trajectory_id: string;
+    };
+    Tariff: {
+      cached: string;
+      currency: string;
+      fx: string;
+      fx_revision: string;
+      input: string;
+      output: string;
+      revision: string;
+      window: string;
     };
     TaskPage: {
       /**
@@ -2270,6 +2673,83 @@ export interface components {
       /** Format: int64 */
       next_cursor: number;
       sources: components["schemas"]["TraceOffset"][] | null;
+    };
+    UsageEvidence: {
+      billed_amount?: string;
+      currency?: string;
+      /** Format: date-time */
+      finished_at?: string;
+      /** Format: date-time */
+      first_output_at?: string;
+      /** Format: int64 */
+      first_output_delta_ms?: number;
+      /** Format: int64 */
+      http_status?: number;
+      native_counters?: {
+        [key: string]: number;
+      };
+      outcome?: string;
+      provider_request_id?: string;
+      reason?: string;
+      reported_model?: string;
+      /** Format: int64 */
+      request_ms?: number;
+      response_id?: string;
+      source: string;
+      tokens: components["schemas"]["Counters"];
+      transport: string;
+    };
+    UsageLine: {
+      amount: string | null;
+      client_request_id: string;
+      estimated_usd: string | null;
+      evidence: components["schemas"]["UsageEvidence"];
+      logical_request_id?: string;
+      path: string;
+      physical_request_id: string;
+      /** Format: int64 */
+      retry_ordinal?: number;
+      /** Format: int64 */
+      revision: number;
+      settlement?: components["schemas"]["UsageEvidence"];
+      /** Format: date-time */
+      started_at: string;
+      state: string;
+      usd: string | null;
+    };
+    UsagePage: {
+      /**
+       * Format: uri
+       * @description A URL to the JSON Schema for this object.
+       * @example https://example.com/schemas/UsagePage.json
+       */
+      readonly $schema?: string;
+      attempt_id: string;
+      cost: components["schemas"]["Cost"];
+      /** Format: date-time */
+      cutoff: string;
+      /** Format: int64 */
+      estimated: number;
+      historical_evidence?: components["schemas"]["HistoricalUsage"];
+      historical_items?: components["schemas"]["HistoricalLine"][] | null;
+      items: components["schemas"]["UsageLine"][] | null;
+      metered: boolean;
+      model?: string;
+      /** Format: int64 */
+      no_charge: number;
+      /** Format: date-time */
+      oldest_unresolved_at: string | null;
+      owner_closed: boolean;
+      /** Format: int64 */
+      pending: number;
+      provider?: string;
+      /** Format: int64 */
+      provider_billed: number;
+      tariff?: components["schemas"]["Tariff"];
+      /** Format: int64 */
+      total_requests: number | null;
+      /** Format: int64 */
+      unverifiable: number;
     };
     Versions: {
       adapter: string;
@@ -4627,6 +5107,104 @@ export interface operations {
       };
     };
   };
+  "get-attempt-usage": {
+    parameters: {
+      query?: {
+        cutoff?: string;
+        offset?: number;
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UsagePage"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
   "list-bad-cases": {
     parameters: {
       query?: {
@@ -6084,6 +6662,199 @@ export interface operations {
       };
     };
   };
+  "harbor-catalog": {
+    parameters: {
+      query?: {
+        kind?: "agent" | "benchmark";
+        search?: string;
+        offset?: number;
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HarborCatalogPage"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  "list-harbor-members": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HarborDatasetRef"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HarborMembers"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
   "preflight-v2": {
     parameters: {
       query?: never;
@@ -6104,6 +6875,388 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PreflightView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  "confirm-preparation": {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PreparationConfirm"];
+      };
+    };
+    responses: {
+      /** @description Accepted */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PreparationAccepted"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  "preview-preparation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HarborSelection"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HarborPreview"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  "get-preparation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PreparationView"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Request Entity Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  "cancel-preparation": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PreparationView"];
         };
       };
       /** @description Bad Request */

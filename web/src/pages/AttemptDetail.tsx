@@ -13,12 +13,13 @@ import { Failure, Status, Technical } from "../components/Common";
 import TracePanel from "../components/TracePanel";
 import GradeHistory from "../components/GradeHistory";
 import BadCaseDrawer from "../components/BadCaseDrawer";
+import UsagePanel from "../components/UsagePanel";
 export default function AttemptDetail() {
   const { id = "" } = useParams(),
     navigate = useNavigate(),
     [search, setSearch] = useSearchParams(),
     [tab, setTab] = useState(
-      search.get("grade") && !search.get("step") && !search.get("node")
+      search.get("tab")==="usage" ? "usage" : search.get("grade") && !search.get("step") && !search.get("node")
         ? "grades"
         : "trace",
     ),
@@ -227,6 +228,11 @@ export default function AttemptDetail() {
                     }
                   />
                 ),
+              },
+              {
+                key: "usage",
+                label: "请求与费用",
+                children: <UsagePanel key={id} id={id}/>,
               },
               {
                 key: "technical",

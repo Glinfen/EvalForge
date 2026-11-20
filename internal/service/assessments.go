@@ -175,6 +175,14 @@ func (s *Service) assessmentManifest(ctx context.Context, st *store.Store, in As
 	if err = json.Unmarshal(experiment.EvaluationProtocol, &plan); err != nil {
 		return m, err
 	}
+	passNotApplicable := map[string]bool{}
+	for _, planned := range plan.Evaluators {
+		evaluator, err := st.Evaluator(ctx, planned.ID)
+		if err != nil {
+			return m, err
+		}
+		passNotApplicable[planned.CaseID] = evaluation.HarborPassNotApplicable(evaluator)
+	}
 	m.Protocol = plan.Protocol.Defaults()
 	var experimentPlan ExperimentPlan
 	if err = json.Unmarshal(experiment.Plan, &experimentPlan); err != nil {
@@ -185,6 +193,7 @@ func (s *Service) assessmentManifest(ctx context.Context, st *store.Store, in As
 		m.RepeatCount, m.RepeatPolicy = experimentPlan.RepeatCount, experimentPlan.RepeatPolicy
 	}
 	m.Dataset = experimentPlan.Dataset
+	m.RulesVersion = evaluation.PerformanceVersion
 	m.ProfileIDs = experiment.ProfileIDs
 	if in.BaselineProfileID != "" {
 		if len(m.ProfileIDs) != 2 || m.ProfileIDs[0] != in.BaselineProfileID && m.ProfileIDs[1] != in.BaselineProfileID {
@@ -217,6 +226,7 @@ func (s *Service) assessmentManifest(ctx context.Context, st *store.Store, in As
 		}
 		caseRaw, _ := domain.CanonicalJSON(snap.Case)
 		i := evaluation.AssessmentItem{SampleID: sample.Task.ID, CaseID: sample.Task.CaseID, CaseRevision: domain.SHA256(caseRaw), ProfileID: sample.Task.ProfileID, RepeatIndex: sample.RepeatIndex, InputSHA256: sample.Task.InputSHA256, Interventions: selection.Interventions, Metrics: []evaluation.MetricSelection{}, Conditions: assessmentConditions(snap, m.Protocol)}
+		i.BinaryPassNotApplicable = passNotApplicable[i.CaseID]
 		c := snap.Config
 		i.Configuration = &evaluation.PublicConfiguration{AgentKind: c.AgentKind, Versions: c.Versions, Model: c.Model, ModelParameters: c.ModelParameters, Provider: c.Provider, PermissionMode: c.PermissionMode, Network: c.Network, Capabilities: c.Capabilities, Budget: c.Budget}
 		if i.Interventions == nil {
@@ -259,6 +269,10 @@ func (s *Service) assessmentManifest(ctx context.Context, st *store.Store, in As
 				i.NormalCompletion = result.AgentExecution.State == domain.Succeeded
 			}
 			i.Metrics, err = selectAssessmentMetrics(a.Grades, selection.Metrics)
+			if err != nil {
+				return m, err
+			}
+			i.Performance, err = s.attemptPerformance(ctx, st, i, m.Cutoff)
 			if err != nil {
 				return m, err
 			}
@@ -316,20 +330,50 @@ func (s *Service) assessmentManifest(ctx context.Context, st *store.Store, in As
 			if a.Attempt.ID == i.AttemptID {
 				metrics = i.Metrics
 			}
-			m.Operations = append(m.Operations, evaluation.Operation{Owner: domain.Owner{Kind: "attempt", ID: a.Attempt.ID}, SampleID: i.SampleID, ProfileID: i.ProfileID, Kind: "agent", State: a.Attempt.State, InProgress: !a.Attempt.State.Terminal() || !a.Stopped, Cost: evaluation.ItemCost(evaluation.AssessmentItem{Metrics: metrics})})
+			owner := domain.Owner{Kind: "attempt", ID: a.Attempt.ID}
+			cost := evaluation.ItemCost(evaluation.AssessmentItem{Metrics: metrics})
+			ledgerCosts := false
+			if snap.SourceKind == "real" {
+				usage, err := st.UsageSummary(ctx, owner, m.Cutoff)
+				if err != nil {
+					return m, err
+				}
+				if usage.Metered || usage.History != nil {
+					ledgerCosts = true
+					m.RequestLedger = true
+					cost = usage.Cost
+					if a.Attempt.ID == i.AttemptID {
+						m.Items[len(m.Items)-1].LedgerCost = &cost
+					}
+				}
+			}
+			m.Operations = append(m.Operations, evaluation.Operation{Owner: owner, SampleID: i.SampleID, ProfileID: i.ProfileID, Kind: "agent", State: a.Attempt.State, InProgress: !a.Attempt.State.Terminal() || !a.Stopped, Cost: cost})
 			for _, g := range a.Grades {
 				kind := "deterministic_verification"
+				gradeCost := evaluation.UnknownCost()
 				if g.Evaluator.UsesModel {
 					kind = "model_judge"
+					if snap.SourceKind == "real" {
+						gs, err := st.UsageSummary(ctx, domain.Owner{Kind: "grade", ID: g.Grade.ID}, m.Cutoff)
+						if err != nil {
+							return m, err
+						}
+						gradeCost = gs.Cost
+					}
+				} else if ledgerCosts {
+					// A deterministic verifier has zero model charges; host compute is outside this ledger.
+					zero := int64(0)
+					gradeCost = evaluation.Cost{KnownUSD: "0", Coverage: "complete", NTotal: 1, NComplete: 1, UnknownUnits: &zero}
 				}
-				m.Operations = append(m.Operations, evaluation.Operation{Owner: domain.Owner{Kind: "grade", ID: g.Grade.ID}, SampleID: i.SampleID, ProfileID: i.ProfileID, Kind: kind, State: g.Grade.State, InProgress: !g.Grade.State.Terminal() || !g.Stopped, Cost: evaluation.UnknownCost()})
+				m.Operations = append(m.Operations, evaluation.Operation{Owner: domain.Owner{Kind: "grade", ID: g.Grade.ID}, SampleID: i.SampleID, ProfileID: i.ProfileID, Kind: kind, State: g.Grade.State, InProgress: !g.Grade.State.Terminal() || !g.Stopped, Cost: gradeCost})
 			}
 		}
 	}
 	if len(overrides) > 0 {
 		return m, problem(422, "selection_mismatch", "selected sample is not an experiment member")
 	}
-	return m, nil
+	err = s.nativeAggregates(ctx, st, &m, experiment.DatasetVersionID)
+	return m, err
 }
 
 func assessmentError(err error) error {

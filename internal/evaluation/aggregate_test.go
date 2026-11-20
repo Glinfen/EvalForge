@@ -84,6 +84,63 @@ func TestAssessmentGolden(t *testing.T) {
 	}
 }
 
+func TestUnmappedNativeRewardsHaveNoBinaryRates(t *testing.T) {
+	unmapped := AssessmentItem{SampleID: "unmapped", CaseID: "native", CaseRevision: "native-rev",
+		ProfileID: "base", AttemptID: "native-attempt", Ordinal: 1, State: domain.Succeeded, Stopped: true,
+		BinaryPassNotApplicable: true,
+		Performance:             &AttemptPerformance{Rewards: map[string]json.RawMessage{"quality": json.RawMessage("0.75")}},
+	}
+	candidate := unmapped
+	candidate.ProfileID, candidate.SampleID = "candidate", "unmapped-other"
+	report, err := BuildReport("fixed", false, AssessmentManifest{RulesVersion: PerformanceVersion,
+		ProfileIDs: []string{"base", "candidate"}, Items: []AssessmentItem{unmapped, candidate}, RepeatCount: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := report.Summaries["base"]
+	for _, r := range []Rate{base.Planned, base.ProvisionalPlanned, base.Valid, base.Coverage, base.Repeats.Coverage, base.Repeats.RunPassRate} {
+		if r.Value != nil || r.Reason != "not_applicable" {
+			t.Fatalf("unmapped reward produced a binary rate: %+v", r)
+		}
+	}
+	if report.Comparison.PlannedDeltaPP != nil || base.Repeats.Cases[0].Classification != "not_applicable" ||
+		string(report.Manifest.Items[0].Performance.Rewards["quality"]) != "0.75" {
+		t.Fatal("comparison or repeat summary lost applicability or original reward")
+	}
+	mapped := AssessmentItem{AttemptID: "binary-attempt", State: domain.Succeeded, Stopped: true,
+		Metrics: []MetricSelection{{Metric: "task.pass", GradeID: "binary-grade", State: domain.Succeeded, Stopped: true,
+			Scores: []domain.Score{{Source: "verifier", TargetKind: "attempt", Status: "valid", Value: json.RawMessage("true")}},
+		}},
+	}
+	mixed := Summarize([]AssessmentItem{unmapped, mapped}, nil, Protocol{})
+	if mixed.N != 2 || mixed.Planned.Denominator != 1 || mixed.Planned.Value == nil || *mixed.Planned.Value != 1 || mixed.Coverage.Denominator != 1 {
+		t.Fatalf("unmapped sample entered the binary denominator: %+v", mixed)
+	}
+}
+
+func TestLedgerIncludesRerunsAndModelGradesInOperationCost(t *testing.T) {
+	complete := func(usd string) Cost {
+		return Cost{KnownUSD: usd, Coverage: "complete", KnownUnits: 1, UnknownUnits: ptr(int64(0)), NTotal: 1, NComplete: 1}
+	}
+	selected := complete("1.2")
+	m := AssessmentManifest{RequestLedger: true, ProfileIDs: []string{"base"},
+		Items: []AssessmentItem{{ProfileID: "base", SampleID: "sample", AttemptID: "selected", LedgerCost: &selected}},
+		Operations: []Operation{
+			{ProfileID: "base", Kind: "agent", Cost: selected},
+			{ProfileID: "base", Kind: "agent", Cost: complete("0.8")},
+			{ProfileID: "base", Kind: "model_judge", Cost: complete("0.25")},
+			{ProfileID: "base", Kind: "analysis", Cost: UnknownCost()},
+		}}
+	r, err := BuildReport("fixed", false, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := r.Summaries["base"]
+	if s.SelectedCost.KnownUSD != "1.2" || s.OperationCost.KnownUSD != "2.25" || s.OperationCost.UnknownUnits != nil || r.OperationCosts["agent"].KnownUSD != "2" {
+		t.Fatalf("cost scopes %+v", s)
+	}
+}
+
 func TestAssessmentIndependentRepeats(t *testing.T) {
 	raw, err := os.ReadFile("../../testdata/vnext/evaluation/repeats.json")
 	if err != nil {

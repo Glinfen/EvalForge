@@ -100,12 +100,16 @@ def unsupported(task):
     if cfg.steps:
         return "multi_step"
     definition = resolve_verifier_environment_definition(cfg, task.paths)
-    if (env.os.value != "linux" or env.gpus or env.tpu or env.mcp_servers
-            or verifier.environment or (definition is not None and definition.bundled_tests)
-            or any(hook.service != "main" for hook in verifier.collect)
-            or (task.paths.environment_dir / COMPOSE_FILE_NAME).is_file()):
-        return "unsupported_environment"
-    if (not literal_task_env(env.env) or not literal_task_env(verifier.env)
+    environments = [env] + ([definition.config] if definition else [])
+    if any(e.os.value != "linux" or e.gpus or e.tpu for e in environments):
+        return "hardware_unavailable"
+    if any(e.mcp_servers for e in environments):
+        return "mcp_unavailable"
+    if (any(hook.service != "main" for hook in verifier.collect)
+            or any((directory / COMPOSE_FILE_NAME).is_file() for directory in
+                   [task.paths.environment_dir] + ([definition.directory] if definition else []))):
+        return "multi_service"
+    if (any(not literal_task_env(e.env) or e.network_mode.value!="public" or e.allowed_hosts for e in environments) or not literal_task_env(verifier.env)
             or env.network_mode.value != "public" or env.allowed_hosts
             or any(p.network_mode not in (None, "public") or p.allowed_hosts for p in (cfg.agent, verifier))):
         return "unsupported_policy"
@@ -167,6 +171,12 @@ def prepare_case(key, cached, row, lock, images, builder, output, *, binary_rewa
         return "invalid_image_binding"
     if cfg.environment.workdir and workspace != cfg.environment.workdir:
         return "workspace_mismatch"
+    definition = resolve_verifier_environment_definition(cfg,task.paths)
+    verifier_binding = binding.get("verifier_binding")
+    if definition and (definition.bundled_tests or cfg.verifier.environment):
+        if not verifier_binding:
+            return "verifier_image_required"
+        cfg.verifier.environment = definition.config.model_copy(update={"docker_image":fixed_image(verifier_binding["image"])})
     for artifact in cfg.artifacts:
         path = PurePosixPath(artifact if isinstance(artifact, str) else artifact.source)
         if (not (path.is_relative_to(workspace) or path.is_relative_to("/logs/artifacts")) or ".." in path.parts
@@ -192,7 +202,7 @@ def prepare_case(key, cached, row, lock, images, builder, output, *, binary_rewa
         cfg.agent.user = default_user
     agent_user = image_user(str(cfg.agent.user))
     if cfg.verifier.user is None:
-        cfg.verifier.user = default_user
+        cfg.verifier.user = verifier_binding["default_user"] if verifier_binding else default_user
     (dest / "task.toml").write_bytes(cfg.model_dump_toml().encode())
     native = {"source_sha256": source_hash, "workspace": workspace, "verifier_mode": mode,
               "reward_mapping": HARBOR_REWARDS, "pass_mapping": "binary_reward_v1" if binary_reward else "none",
@@ -201,6 +211,11 @@ def prepare_case(key, cached, row, lock, images, builder, output, *, binary_rewa
                                           for p in (dest / folder).rglob("*") if p.is_file() and p.stat().st_mode & 0o111),
               "cpus": cfg.environment.cpus or 1, "memory_mb": cfg.environment.memory_mb or 2048}
     (dest / MARKER).write_bytes(json_bytes(native))
+    if verifier_binding or binding.get("agent_images") or binding.get("original_image"):
+        for field in ("verifier_binding","agent_images","original_image"):
+            if binding.get(field):
+                native[field] = binding[field]
+        (dest / MARKER).write_bytes(json_bytes(native))
     prepared_files = manifest(dest)
     original = {f["path"]: f["sha256"] for f in files}
     if (any(f["sha256"] != original.get(f["path"]) for f in prepared_files
@@ -212,13 +227,13 @@ def prepare_case(key, cached, row, lock, images, builder, output, *, binary_rewa
             "environment_image": image, "task_path": "tasks/" + key}
 
 
-async def prepare(args, out, builder=None, bindings=None):
+async def prepare(args, out, builder=None, bindings=None, resolved=None):
     if args.path and (args.registry or args.cache):
         raise ValueError("--registry and --cache apply to registry datasets")
     lock, locked = read_lock(args.lock) if args.lock else ({}, None)
     if args.dataset and lock and args.dataset.split("@")[0] != lock["dataset"]:
         raise ValueError("dataset differs from lock")
-    members, resolved_ref = await discover(args.path, args.dataset, args.registry, args.cache, locked)
+    members, resolved_ref = resolved if resolved is not None else await discover(args.path, args.dataset, args.registry, args.cache, locked)
     if resolved_ref and lock and resolved_ref.removeprefix("sha256:") != lock["dataset_content_hash"]:
         raise ValueError("resolved dataset revision differs from the lock")
     images = bindings if bindings is not None else (json.loads(args.images.read_bytes()) if args.images else {})

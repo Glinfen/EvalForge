@@ -2,6 +2,51 @@
 
 Agent Control Plane 用 Go、PostgreSQL 和 River 管理 coding agent 的任务提交、执行恢复、证据采集与评测。API 和浏览器工作台使用同一套数据，worker 通过 Docker 运行固定版本的 agent 与 verifier。
 
+## v0.4 使用 Harbor 目录创建评测
+
+1. 在工作台打开「新建评测」。已登记的题集和运行配置可以直接提交。要导入新题，切到 Harbor 目录，搜索题集版本，或输入完整的 Hub 引用 `org/name@version`。选择题目和一到两个 agent 运行配置。
+2. 点击「预览所需资源」查看本机已校验的文件、镜像和缺少的安装层。选择「仅准备资源」可以先准备题目。选择「确认准备并开始评测」会在资源就绪后自动创建一次实验。首次下载题目后才发现可变镜像标签时，准备作业会请求重新预览。第二次确认使用预览中的固定镜像身份和已下载的题目。刷新页面可以继续查看逐题进度，多人同时选择相同资源会共用准备结果。
+3. 打开实验的「配置比较与报告」，展开「性能指标与证据」。可从缓存命中率等指标定位到执行与物理请求，从工具成功率定位到原轨迹节点。首个有效输出、Harbor 各阶段耗时、Token 分项和成本都带观测覆盖。缓存命中使用供应商返回的计数，实收金额需要可归属的账单凭据。保存固定报告可导出 JSON 和 Markdown。
+
+**部署与升级。** 先备份数据库和共享数据目录。构建本版本的 API、worker、executor，在项目 `.env` 中将 `ACP_HARBOR_EXECUTOR_IMAGE` 设为 executor 的不可变镜像 ID。为新题安装 Codex 或 PatchLoop 时，再将 `ACP_HARBOR_TOOLS_IMAGE` 设为对应工具链的不可变镜像 ID。运行 `docker compose --profile ops run --rm migrate` 升级至 schema 20，再启动 API、worker 和下节的计量服务。worker 默认通过 Compose 内网的 `worker:8082` 提供目录检查。真实评测还需登记模型、计量路由、版本和已验证的无人值守配置。
+
+目录元数据由固定的 Harbor 0.25.0 提供。默认读取 Harbor registry，也支持在共享数据目录的 `harbor-sources.json` 配置独立 registry。下面的文件把管理员准备的本地 registry 加入目录，并声明一个采用二元 reward 的题集。只有显式声明的二元映射参与通过率统计。
+
+```json
+{
+  "registries": {
+    "harbor": {},
+    "lab": {"registry_path": "registries/lab.json"}
+  },
+  "binary_datasets": ["lab/example@1"]
+}
+```
+
+已有 Harbor CLI 缓存可按其原目录结构放到共享数据目录的 `harbor-cache/`，例如 `harbor-cache/tasks/packages/`。已登记的 v0.3 原题继续通过原清单和镜像 ID 查验。目录同时显示 Harbor 已识别的 agent 与本部署已登记的运行配置。各配置的安装、连通性、评测模式和凭据引用共同决定可执行状态。
+
+Codex CLI 0.169.0、PatchLoop 0.1.0 和 OpenHands SDK 1.63.0 已通过同一套实验 API 的联测，模型端点返回固定响应。Claude Code 的原生适配需要 Anthropic Messages，当前计量入口支持 Chat Completions 和 Responses。Pi 原生安装会调用 npm，部署须通过断网安装校验才能使用该安装镜像。[三种 agent 的联测用例](internal/service/native_matrix_integration_test.go)
+
+管理员可以从 `executor/evaluation-profiles.json` 复制模板，沿用本部署的模型、计量和预算配置。在 `native_agents` 填写例如 `{"openhands-sdk":{"version":"1.63.0","wire":"chat","options":{}}}`，在 `evaluation_modes` 中为该名称明确填写 `harbor_unattended_v1`。用 `scripts/prepare_harbor_tasks.py profiles --template <模板> --executor-image <镜像ID> --output profiles.json` 生成冻结配置。管理员用 `catalog --profiles profiles.json --proof <联测证据> --output catalog.json` 生成登记文件，再按下文通过 `seed --catalog-v2` 导入。固定响应端点的证据须按配置的 SHA-256 绑定无人值守执行、已结束资源、原生奖励和实际计量请求数。[证据格式用例](executor/tests/test_harbor_catalog.py)
+
+## v0.3.1 请求账本与评分恢复
+
+新建真实实验时，Codex 和 PatchLoop 通过计量服务调用模型。每次出站请求先登记到 PostgreSQL。工作台的执行详情新增“请求与费用”，可查看每次物理请求的用量、原币金额、折算金额及对账状态。实验报告分别统计选中的执行和包括补跑在内的全部执行。已有报告保留封存时的费用。
+
+1. 暂停新任务，等当前真实执行结束，按下文的备份流程备份数据库。构建新版 API、worker 和 executor 镜像，运行 `docker compose --profile ops run --rm migrate` 升级至 schema 17。
+2. 将实际供应商凭据放入单独的 `.env.meter`。例如 DeepSeek 配置使用变量名 `DEEPSEEK_API_KEY`。在项目 `.env` 中设置 `ACP_RUNNER_CREDENTIAL_ENVS=DEEPSEEK_API_KEY`。计量容器读取上游密钥，worker 发给每个任务的凭据只在该次执行中有效。
+3. 为任务网络可达的网关地址配置 HTTPS。默认地址为 `https://172.17.0.1:18081`。在 Linux 宿主上运行 `python3 scripts/prepare_meter_tls.py data/meter-tls 172.17.0.1` 生成私有 CA 公钥和一年有效的网关证书，运行 `sudo chown 10001:10001 data/meter-tls/tls.key` 使计量服务能读取私钥。也可以在 `ACP_METER_TLS_DIR` 提供运维签发的 `tls.crt` 证书链和 `tls.key`。自定义地址需同步调整 `ACP_METER_BIND_IP`、`ACP_METER_PUBLIC_URL` 和证书 SAN。
+4. 运行 `docker compose --profile metering up -d meter api worker`。准备新 profile 的进程使用相同的 `ACP_METER_PUBLIC_URL`。使用私有 CA 时，先运行 `export ACP_METER_CA_FILE="$PWD/data/meter-tls/ca.pem"`。以新 executor 的固定镜像 ID 准备并注册配置，然后在工作台创建实验。更新原生题目的任务镜像内的 PatchLoop 适配代码后，可同时记录逻辑请求 ID 和重试序号。配置冻结模型、effort、计量地址、信任根、流式用量选项、单价和汇率版本。示例记录了 2026-11-13 的 DeepSeek 离峰价。超出该时段的请求保留用量并进入对账。
+
+接口 `GET /api/v2/attempts/{id}/usage?limit=20&offset=0` 返回覆盖范围和账目。翻页时传回首屏的 `cutoff` 即可读同一截点。状态 `estimated` 表示按冻结价目复算，`provider_billed` 表示匹配到供应商实收凭据。已确认停止且全程登记的执行可报告零请求。旧实验可保留有依据的小计，以及缺证据的原因。
+
+离线核对程序随 API 镜像提供。以下命令对已有实验生成清单。具有已验证时段和费率时，使用 `-tariff` 传入历史价目 JSON。核查后加 `-apply`，以内容指纹幂等追加。匹配单笔供应商回执使用 `-invoice FILE`，文件包含 `physical_request_id`、`provider`、`account`、`response`、`currency`、十进制字符串 `amount`，以及需要时的 `client_request_id`。供应商侧和平台侧需要有共同的请求标识。
+
+```sh
+docker compose run --rm --entrypoint reconcile-usage api -experiment <experiment-uuid>
+```
+
+PatchLoop 工具容器创建响应超时后，executor 在 Harbor 的准备时限内按归属、镜像和挂载核实创建结果。agent 到时时先停止本次命令的写入进程，确认后交给 Harbor 原生 verifier。无法确认时记录清理阶段和原始异常，并由原有恢复流程继续持有资源。
+
 ## v0.3 发布说明
 
 2026-11-18。v0.3 支持导入 Harbor 原生题目、重复实验和回归题集。Harbor 按题目配置执行 agent 和 verifier，worker 为并发执行分配子网，PatchLoop 在评测模式下自动处理命令授权。数据库使用 schema 16。
@@ -120,7 +165,7 @@ docker compose start api worker
 | `ACP_DATA_ROOT` | API 可读、Worker 可写的数据根，启动不会自动创建错误路径。 |
 | `ACP_DOCKER_DATA_ROOT` | Docker daemon 看到的宿主绝对路径；原生运行 Worker 时可默认同 `ACP_DATA_ROOT`。 |
 | `ACP_DEPLOYMENT_ID` | 稳定部署标识，默认 `mvp`；API 与 Worker 必须一致，不随进程重启变化。 |
-| `ACP_RUNNER_CREDENTIAL_ENVS` | 逗号分隔的模型凭据变量名白名单，默认空；真实 runner 只转交快照选中的一个变量。 |
+| `ACP_RUNNER_CREDENTIAL_ENVS` | 逗号分隔的模型凭据变量名白名单，默认空。v2 使用快照中的变量名传递该次执行的计量凭据。旧版 v1 从 worker 环境读取变量。 |
 | `ACP_RUNNER_IMAGE` | 固定 `sha256:...` 镜像 ID 或 `name@sha256:...`；Worker 启动检查镜像存在。 |
 | `ACP_WORKER_CONCURRENCY` | 默认 2，为 River Worker 的进程内并发，不是全局限额。 |
 | `ACP_REAL_RUNS_ENABLED` | 默认 false，拒绝 real profile 新提交、重跑和尚未启动的真实容器。真实运行还需已登记 profile、凭据白名单与凭据。 |
@@ -332,7 +377,7 @@ Codex 的默认评测使用 Harbor 0.25.0 原生适配器、CLI 0.169.0 和历�
 
 PatchLoop 原固定版本在 CLI 加载规则后改变了 gateway 的有效策略版本，导致 allow/deny 都失配。`executor/patches/patchloop-policy-binding.patch` 仅修复配置规则的版本绑定；持久化规则和授权不续期。原始来源、补丁及修补后清单分别由 `executor/patchloop.lock.json` 固定，构建时校验全部 214 个文件。修补结果独立放在 `build/patchloop-vnext/<source-prefix>/source`，不替换 v1 的来源或关联项目工作区；这是显式兼容修补，并非未经修改的上游发行版。
 
-默认 executor 使用 DeepSeek 官方连接、`DEEPSEEK_API_KEY` 凭据引用和 `deepseek-flash` 的 high effort。Harbor 原生题目的 agent 和 verifier 时限均来自 `task.toml`。例如 SWE-rebench 两个阶段各为 3,000 秒。Control Plane 负责整次运行的故障回收，worker 总预算不足时报告 `native_deadline_short`。Harbor 验证器返回 0 时记录未通过，验证器异常且未产出 reward 时保留缺分和原生异常类型。原生费用估算沿用已验证的中国闲时单价和冻结汇率。使用其他费率或计量代理时，通过 `--bindings` 传入审核后的非敏感连接定义，Compose 构建使用 `ACP_AGENT_BINDINGS`。实际密钥由 worker 环境提供。[正式连接](executor/deepseek-evaluation.toml) · [评测主配置](executor/evaluation-profiles.json)
+默认 executor 使用 DeepSeek 官方连接、`DEEPSEEK_API_KEY` 凭据引用和 `deepseek-flash` 的 high effort。Harbor 原生题目的 agent 和 verifier 时限均来自 `task.toml`。例如 SWE-rebench 两个阶段各为 3,000 秒。Control Plane 负责整次运行的故障回收，worker 总预算不足时报告 `native_deadline_short`。Harbor 验证器返回 0 时记录未通过，验证器异常且未产出 reward 时保留缺分和原生异常类型。原生费用估算沿用已验证的中国闲时单价和冻结汇率。使用其他费率或计量代理时，通过 `--bindings` 传入审核后的非敏感连接定义，Compose 构建使用 `ACP_AGENT_BINDINGS`。v0.3 使用 worker 环境提供实际密钥。v0.3.1 的计量服务持有上游密钥，任务容器使用本次执行的凭据。[正式连接](executor/deepseek-evaluation.toml) · [评测主配置](executor/evaluation-profiles.json)
 
 `datasets/real-subset` 的 OpenJarvis 开发题和整批 SWE-rebench 经过同一个原生导入入口。Harbor 在最终工作区执行原题的 `tests/test.sh`，使用原题的公共网络、测试配置和 3000 秒 verifier 时限。题目结果取自 Harbor 读取的 `reward.json` 或 `reward.txt`。单一 `reward` 为 0 或 1 时生成 `task.pass`。部分分和多项奖励原样保存在 `verifier_record`，布尔通过率记作不可评。缺少奖励或 Harbor 验证异常时记录评分错误。原六道 `harbor-mvp` fixture 仍使用各自题目定义中的文件规则。
 

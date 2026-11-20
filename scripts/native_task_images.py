@@ -37,17 +37,17 @@ class ImageBuilder:
     def selected(self, key):
         return not self.case_ids or key in self.case_ids
 
-    def build(self, key, task, source_hash):
+    def build(self, key, task, source_hash, *, original=None):
         env = task.config.environment
         with tempfile.TemporaryDirectory() as tmp:
             iid = Path(tmp) / "image.id"
-            if env.docker_image:
+            if original is None and env.docker_image:
                 try:
                     original = inspect(env.docker_image)
                 except subprocess.CalledProcessError:
                     docker("pull", env.docker_image)
                     original = inspect(env.docker_image)
-            else:
+            elif original is None:
                 docker("build", "--iidfile", iid, task.paths.environment_dir)
                 original = inspect(iid.read_text().strip())
             if original["Config"].get("Volumes") or original["Os"] != "linux":

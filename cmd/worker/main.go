@@ -65,6 +65,7 @@ func run() error {
 	}
 	backend.Harbor = harbor
 	harbor.CollectLive = backend.CollectLiveEvidence
+	harbor.OperationCredential = backend.OperationCredential
 	harbor.RealRunsEnabled = c.RealRunsEnabled
 	harbor.CredentialAllowlist = map[string]bool{}
 	for _, name := range credentials {
@@ -88,6 +89,13 @@ func run() error {
 		return err
 	}
 	defer stopMetrics()
+	if c.HarborImage != "" {
+		closeCatalog, catalogErr := backend.StartCatalogWorker(ctx, ":8082", c.APIToken)
+		if catalogErr != nil {
+			return catalogErr
+		}
+		defer closeCatalog()
+	}
 	monitorCtx, stopMonitor := context.WithCancel(ctx)
 	monitorDone := make(chan struct{})
 	go func() { defer close(monitorDone); service.MonitorWorker(monitorCtx, owner, stop) }()
@@ -104,7 +112,11 @@ func run() error {
 	readinessDone := make(chan struct{})
 	go func() {
 		defer close(readinessDone)
-		backend.RunReadiness(ctx, service.WorkerReadinessProbe{DataRoot: c.DataRoot, MinFreeDiskBytes: c.MinFreeDiskBytes, CredentialAllowlist: allow})
+		meterHealth := os.Getenv("ACP_METER_HEALTH_URL")
+		if meterHealth == "" {
+			meterHealth = c.MeterURL + "/ready"
+		}
+		backend.RunReadiness(ctx, service.WorkerReadinessProbe{DataRoot: c.DataRoot, MinFreeDiskBytes: c.MinFreeDiskBytes, CredentialAllowlist: allow, MeterHealth: meterHealth, Deployment: c.DeploymentID})
 	}()
 	slog.Info("Worker ready", "concurrency", c.WorkerConcurrency, "runner", "docker", "deployment_id", c.DeploymentID, "real_runs_enabled", c.RealRunsEnabled)
 	<-ctx.Done()

@@ -26,7 +26,7 @@ func TestBrowserFixture(t *testing.T) {
 	defer cancel()
 	e.ctx = browserContext
 	e.start(t)
-	listener, err := net.Listen("tcp", "127.0.0.1:18123")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestBrowserFixture(t *testing.T) {
 	server := &http.Server{Handler: api.WithWeb(e.http.Handler, root), ReadHeaderTimeout: 5 * time.Second}
 	go server.Serve(listener)
 	defer server.Close()
-	data, _ := json.Marshal(map[string]string{"url": "http://127.0.0.1:18123", "token": testToken})
+	data, _ := json.Marshal(map[string]string{"url": "http://" + listener.Addr().String(), "token": testToken})
 	if err = os.WriteFile(ready, data, 0600); err != nil {
 		t.Fatal(err)
 	}

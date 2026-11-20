@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Segmented,
   Select,
   Space,
 } from "antd";
@@ -17,6 +18,7 @@ import { api, Model, result } from "../api/client";
 import { clearDraft, readDraft, saveDraft, useAction } from "../api/actions";
 import { Failure } from "./Common";
 import { datasetRole } from "./RegressionSet";
+import HarborPreparation,{hasHarborDraft} from "./HarborPreparation";
 
 const harborReasons: Record<string, string> = {
   source_unavailable: "题目源文件未取得",
@@ -43,6 +45,7 @@ export default function CreateExperiment({
 }) {
   const navigate = useNavigate(),
     [form] = Form.useForm<Model<"ExperimentInput">>();
+  const [source,setSource]=useState<"registered"|"harbor">(!preset&&hasHarborDraft()?"harbor":"registered");
   const catalog = useQuery({
     queryKey: ["catalog"],
     queryFn: () => result(api.GET("/api/v2/catalog")),
@@ -84,6 +87,13 @@ export default function CreateExperiment({
   async function launch() {
     try {
       const body = await form.validateFields();
+      if(!check?.ready){
+        const rev=revision.current;
+        const verified=await preflight.mutateAsync(body);
+        if(rev!==revision.current)return;
+        setCheck(verified);
+        if(!verified.ready)return;
+      }
       const v = await submit.mutateAsync({
         ...body,
         protocol: {
@@ -112,6 +122,8 @@ export default function CreateExperiment({
       destroyOnClose
     >
       <div className="stack">
+        <Segmented aria-label="选择题集来源" value={source} onChange={setSource} options={[{value:"registered",label:"已登记题集"},{value:"harbor",label:"Harbor 目录与资源"}]}/>
+        {source==="harbor"?<HarborPreparation profiles={catalog.data?.profiles??[]}/>:<>
         <Failure error={catalog.error} retry={() => catalog.refetch()} />
         {catalog.data &&
           (!catalog.data.datasets?.length ||
@@ -390,8 +402,8 @@ export default function CreateExperiment({
           </Button>
           <Button
             type="primary"
-            disabled={!check?.ready}
-            loading={submit.isPending}
+            disabled={!selected||!cases.length||!profiles.length||planned>100||check?.ready===false}
+            loading={submit.isPending||preflight.isPending}
             onClick={launch}
           >
             启动评测
@@ -400,6 +412,7 @@ export default function CreateExperiment({
         <p className="muted">
           未决提交会保留选择和请求标识，刷新后重试不会新建同一评测。修改选择后视为新请求。
         </p>
+        </>}
       </div>
     </Drawer>
   );

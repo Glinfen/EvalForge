@@ -146,6 +146,9 @@
           "attempt_id": {
             "type": "string"
           },
+          "binary_pass_not_applicable": {
+            "type": "boolean"
+          },
           "cancelled": {
             "type": "boolean"
           },
@@ -185,6 +188,9 @@
               "null"
             ]
           },
+          "ledger_cost": {
+            "$ref": "#/components/schemas/Cost"
+          },
           "metrics": {
             "items": {
               "$ref": "#/components/schemas/MetricSelection"
@@ -203,6 +209,9 @@
           "ordinal": {
             "format": "int64",
             "type": "integer"
+          },
+          "performance": {
+            "$ref": "#/components/schemas/AttemptPerformance"
           },
           "profile_id": {
             "type": "string"
@@ -261,6 +270,12 @@
           "experiment_id": {
             "type": "string"
           },
+          "harbor_metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/HarborMetricSet"
+            },
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AssessmentItem"
@@ -300,6 +315,9 @@
           },
           "repeat_policy": {
             "$ref": "#/components/schemas/RepeatPolicy"
+          },
+          "request_ledger": {
+            "type": "boolean"
           },
           "rules_version": {
             "type": "string"
@@ -436,6 +454,52 @@
         },
         "required": [
           "sample_id"
+        ],
+        "type": "object"
+      },
+      "AttemptPerformance": {
+        "additionalProperties": false,
+        "properties": {
+          "price_revision": {
+            "type": "string"
+          },
+          "request_population_complete": {
+            "type": "boolean"
+          },
+          "request_source": {
+            "type": "string"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestObservation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reward_evidence": {
+            "type": "string"
+          },
+          "rewards": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "stage_evidence": {
+            "type": "string"
+          },
+          "stages_ms": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "request_source",
+          "request_population_complete",
+          "stages_ms"
         ],
         "type": "object"
       },
@@ -1901,7 +1965,8 @@
               "all_pass",
               "all_fail",
               "mixed",
-              "incomplete"
+              "incomplete",
+              "not_applicable"
             ],
             "type": "string"
           },
@@ -2432,6 +2497,32 @@
           "n_total",
           "n_complete"
         ],
+        "type": "object"
+      },
+      "Counters": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_write": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cached": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "input": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "output": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reasoning": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "Created": {
@@ -3395,6 +3486,156 @@
         ],
         "type": "object"
       },
+      "HarborCatalogPage": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/HarborCatalogPage.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "harbor_version": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HarborEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "harbor_version"
+        ],
+        "type": "object"
+      },
+      "HarborDatasetRef": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/HarborDatasetRef.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "HarborEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "adapter_sha256": {
+            "type": "string"
+          },
+          "connectivity": {
+            "type": "string"
+          },
+          "credentials": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "evaluation_mode_configured": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "members": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "options": {},
+          "preparation": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "resource_state": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "wire_formats": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "source",
+          "name",
+          "version",
+          "state"
+        ],
+        "type": "object"
+      },
       "HarborInventory": {
         "additionalProperties": false,
         "properties": {
@@ -3459,6 +3700,262 @@
         ],
         "type": "object"
       },
+      "HarborMembers": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/HarborMembers.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "case_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_ids",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "HarborMetricResult": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "type",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HarborMetricSet": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "items": {},
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "harbor_version": {
+            "type": "string"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/HarborMetricResult"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "valid": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "revision",
+          "harbor_version",
+          "config",
+          "metrics",
+          "valid",
+          "total"
+        ],
+        "type": "object"
+      },
+      "HarborPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/HarborPreview.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HarborResource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "plan_sha256": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/HarborSelection"
+          }
+        },
+        "required": [
+          "selection",
+          "revision",
+          "items",
+          "plan_sha256"
+        ],
+        "type": "object"
+      },
+      "HarborResource": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "case_id": {
+            "type": "string"
+          },
+          "image_sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "known_bytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "resolved": {
+            "type": "string"
+          },
+          "resolved_verifier": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "kind",
+          "key",
+          "state",
+          "reason",
+          "known_bytes"
+        ],
+        "type": "object"
+      },
+      "HarborSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/HarborSelection.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "case_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "profile_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "resolved_revision": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "name",
+          "version",
+          "profile_ids"
+        ],
+        "type": "object"
+      },
       "HealthOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -3477,6 +3974,108 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "HistoricalLine": {
+        "additionalProperties": false,
+        "properties": {
+          "estimated_usd": {
+            "type": "string"
+          },
+          "logical_request_id": {
+            "type": "string"
+          },
+          "native_id": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": "string"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/Counters"
+          }
+        },
+        "required": [
+          "native_id",
+          "source_sha256",
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "HistoricalUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "atif_sha256": {
+            "type": "string"
+          },
+          "attempt_id": {
+            "type": "string"
+          },
+          "case_id": {
+            "type": "string"
+          },
+          "evidence_gaps": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "initial_grade_sha256": {
+            "type": "string"
+          },
+          "known_usd": {
+            "type": "string"
+          },
+          "native_tokens": {
+            "$ref": "#/components/schemas/Counters"
+          },
+          "observed_requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "physical_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/HistoricalLine"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "price_revision": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "replay_sha256": {
+            "type": "string"
+          },
+          "rollout_sha256": {
+            "type": "string"
+          },
+          "score_disposition": {
+            "type": "string"
+          },
+          "usage_scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "observed_requests",
+          "attempt_id",
+          "case_id",
+          "agent",
+          "initial_grade_sha256",
+          "reason",
+          "native_tokens"
         ],
         "type": "object"
       },
@@ -3902,6 +4501,87 @@
         ],
         "type": "object"
       },
+      "PerformanceMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "attempts_with_unknown_population": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "decimal": {
+            "type": "string"
+          },
+          "denominator": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "distribution": {
+            "$ref": "#/components/schemas/Distribution"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "numerator": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reasons": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "valid": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "value": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "unit",
+          "value",
+          "numerator",
+          "denominator",
+          "valid",
+          "total",
+          "attempts_with_unknown_population",
+          "statuses",
+          "reasons",
+          "attempt_ids"
+        ],
+        "type": "object"
+      },
       "PlannedEvaluator": {
         "additionalProperties": false,
         "properties": {
@@ -4078,6 +4758,164 @@
           "sample_count",
           "errors",
           "warnings"
+        ],
+        "type": "object"
+      },
+      "PreparationAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PreparationAccepted.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "PreparationConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PreparationConfirm.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/PreparationDraft"
+          },
+          "plan_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_sha256"
+        ],
+        "type": "object"
+      },
+      "PreparationDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          },
+          "repeat_count": {
+            "format": "int64",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "PreparationProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "downloaded_task_bytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "case_id",
+          "verified",
+          "downloaded_task_bytes"
+        ],
+        "type": "object"
+      },
+      "PreparationView": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PreparationView.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "completed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "dataset_id": {
+            "type": "string"
+          },
+          "experiment_id": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreparationProgress"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "plan_sha256": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/HarborSelection"
+          },
+          "state": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "id",
+          "plan_sha256",
+          "state",
+          "selection",
+          "completed",
+          "total",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -4645,6 +5483,60 @@
         ],
         "type": "object"
       },
+      "RequestObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_write": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cached": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "evidence_sha256": {
+            "type": "string"
+          },
+          "first_output_delta_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "input": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "output": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reasoning": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "request_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "retry_ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "Result": {
         "additionalProperties": false,
         "properties": {
@@ -5095,6 +5987,12 @@
             },
             "type": "object"
           },
+          "performance": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PerformanceMetric"
+            },
+            "type": "object"
+          },
           "planned_pass_rate": {
             "$ref": "#/components/schemas/Rate"
           },
@@ -5155,6 +6053,46 @@
           "step_id",
           "call_id",
           "event_id"
+        ],
+        "type": "object"
+      },
+      "Tariff": {
+        "additionalProperties": false,
+        "properties": {
+          "cached": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "fx": {
+            "type": "string"
+          },
+          "fx_revision": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "window": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "currency",
+          "input",
+          "cached",
+          "output",
+          "fx",
+          "fx_revision",
+          "window"
         ],
         "type": "object"
       },
@@ -5469,6 +6407,253 @@
         ],
         "type": "object"
       },
+      "UsageEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "billed_amount": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "first_output_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "first_output_delta_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "http_status": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "native_counters": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "provider_request_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reported_model": {
+            "type": "string"
+          },
+          "request_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "response_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/Counters"
+          },
+          "transport": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "transport",
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "UsageLine": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_request_id": {
+            "type": "string"
+          },
+          "estimated_usd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/UsageEvidence"
+          },
+          "logical_request_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "physical_request_id": {
+            "type": "string"
+          },
+          "retry_ordinal": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settlement": {
+            "$ref": "#/components/schemas/UsageEvidence"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "usd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "physical_request_id",
+          "path",
+          "client_request_id",
+          "started_at",
+          "revision",
+          "state",
+          "amount",
+          "usd",
+          "estimated_usd",
+          "evidence"
+        ],
+        "type": "object"
+      },
+      "UsagePage": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UsagePage.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "attempt_id": {
+            "type": "string"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Cost"
+          },
+          "cutoff": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "estimated": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "historical_evidence": {
+            "$ref": "#/components/schemas/HistoricalUsage"
+          },
+          "historical_items": {
+            "items": {
+              "$ref": "#/components/schemas/HistoricalLine"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UsageLine"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "metered": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "no_charge": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "oldest_unresolved_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner_closed": {
+            "type": "boolean"
+          },
+          "pending": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_billed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tariff": {
+            "$ref": "#/components/schemas/Tariff"
+          },
+          "total_requests": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unverifiable": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempt_id",
+          "cutoff",
+          "items",
+          "metered",
+          "owner_closed",
+          "total_requests",
+          "estimated",
+          "provider_billed",
+          "no_charge",
+          "pending",
+          "unverifiable",
+          "oldest_unresolved_at",
+          "cost"
+        ],
+        "type": "object"
+      },
       "Versions": {
         "additionalProperties": false,
         "properties": {
@@ -5500,7 +6685,7 @@
   "info": {
     "description": "Single-host task and evaluation API. Use Authorize with a Bearer token, select registered dataset/profile IDs from the catalog, then submit with an Idempotency-Key. Poll the returned Attempt or Batch ID. Fake results are simulations, not model evaluations. Tokens are never placed in URLs or examples.",
     "title": "Agent Control Plane",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8529,6 +9714,151 @@
         ]
       }
     },
+    "/api/v2/attempts/{id}/usage": {
+      "get": {
+        "operationId": "get-attempt-usage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "cutoff",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 30,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsagePage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v2/bad-cases": {
       "get": {
         "operationId": "list-bad-cases",
@@ -10483,6 +11813,265 @@
         ]
       }
     },
+    "/api/v2/harbor/catalog": {
+      "get": {
+        "operationId": "harbor-catalog",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": [
+                "agent",
+                "benchmark"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborCatalogPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v2/harbor/members": {
+      "post": {
+        "operationId": "list-harbor-members",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarborDatasetRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborMembers"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v2/preflight": {
       "post": {
         "operationId": "preflight-v2",
@@ -10502,6 +12091,468 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PreflightView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v2/preparations": {
+      "post": {
+        "operationId": "confirm-preparation",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreparationConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparationAccepted"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v2/preparations/preview": {
+      "post": {
+        "operationId": "preview-preparation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarborSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarborPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v2/preparations/{id}": {
+      "get": {
+        "operationId": "get-preparation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparationView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v2/preparations/{id}/cancel": {
+      "post": {
+        "operationId": "cancel-preparation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparationView"
                 }
               }
             },

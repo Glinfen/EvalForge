@@ -189,6 +189,13 @@ def validate_bundle(path, identity, destination=None):
 
 def verifier_record(result, revision, measurements, contract="binary_reward_v1", report_path=None, verifier_failure=None):
     from harbor.models.trial.error_policy import FailureCause
+    measurements = dict(measurements)
+    for phase in ("environment_setup", "agent_setup", "agent_execution", "verifier"):
+        timing = getattr(result, phase, None)
+        if timing and timing.started_at and timing.finished_at:
+            ms = int((timing.finished_at - timing.started_at).total_seconds() * 1000)
+            if ms >= 0:
+                measurements["harbor." + phase + "_ms"] = ms
     failure=result.exception_info
     failed=failure is not None and failure.policy.cause==FailureCause.VERIFIER_FAILED
     rewards=result.verifier_result.rewards if result.verifier_result is not None else None
@@ -196,6 +203,14 @@ def verifier_record(result, revision, measurements, contract="binary_reward_v1",
         # Verifier.verify() has already selected and parsed the dataset's reward.
         # There is deliberately no independent platform verdict in this record.
         complete = not failed and rewards is not None
+        stage = {"ToolSetupError": "preparing", "AgentSetupTimeoutError": "preparing",
+                 "ToolCleanupError": "cleanup"}.get(failure.exception_type if failure else "")
+        if not complete and stage and not verifier_failure:
+            primary = getattr(failure, "exception_message", "")
+            return {"schema": "acp.verifier/3", "verifier_revision": revision, "contract": contract,
+                    "state": "failed", "rewards": None, "measurements": measurements,
+                    "error_category": "resource_error", "error_stage": stage, "native_type": failure.exception_type,
+                    "primary_error": primary if primary in {"CancelledError", "AgentTimeoutError", "NativeCommandError"} else failure.exception_type}
         return {"schema": "acp.verifier/2", "verifier_revision": revision, "contract": contract,
                 "state": "succeeded" if complete else "failed", "rewards": rewards,
                 "measurements": measurements, "error_category": None if complete else "verifier_error",
@@ -282,18 +297,36 @@ async def grade_once(root, run):
     outputs=[];scores=[];error=None
     try:
         if g["mode"]=="trace_rule":
-            if hashlib.sha256(Path(rules.__file__).read_bytes()).hexdigest()!=g["evaluator"]["code_sha256"]:
+            paged = "node_map" in g
+            expected_rules = g["evaluator"]["code_sha256"]
+            if paged:
+                from acp_executor import metric_pages
+                if hashlib.sha256(Path(metric_pages.__file__).read_bytes()).hexdigest() != expected_rules:
+                    raise ValueError("score transport revision mismatch")
+                expected_rules = g["evaluator"]["config"]["rules_sha256"]
+            if hashlib.sha256(Path(rules.__file__).read_bytes()).hexdigest()!=expected_rules:
                 raise ValueError("rule code revision mismatch")
             revision=g["trace"]
             source=next(a for a in sources if a["artifact_id"]==revision["artifact_id"])
             native=json.loads((root/"input/evidence"/source["artifact_id"]).read_bytes())
             trajectory=native if source["role"]=="atif" else None
-            nodes={(n["target_ref"]["trajectory_id"],n["target_ref"]["step_id"],n["target_ref"]["call_id"]):n for n in g["nodes"] if n["target_kind"]=="tool_call"}
-            for draft in rules.evaluate(trajectory,coverage=revision["coverage"],facts=g["facts"],schemas=g["evaluator"]["config"].get("tool_schemas",{})):
-                node=nodes[draft["target"]] if draft["target"] else None
-                evidence=[{"kind":"artifact","id":source["artifact_id"],"sha256":source["sha256"],"pointer":draft["pointer"]}]
-                evidence.append({"kind":"input_manifest","id":run.owner.id,"sha256":hashlib.sha256(canonicalize((root/"input/run.json").read_bytes())).hexdigest(),"pointer":"/grading/facts"})
-                scores.append(score(run,draft["metric_key"],draft["value"],kind=draft["target_kind"],target=node,status=draft["status"],reason=draft["reason_code"],value_type=draft["value_type"],unit=draft["unit"],evidence=evidence,explanation=draft["explanation"]))
+            if paged:
+                nodes = metric_pages.read_nodes(root / "input/grade-nodes.jsonl", g["node_map"], revision["id"])
+            else:
+                nodes = {(n["target_ref"]["trajectory_id"], n["target_ref"]["step_id"], n["target_ref"]["call_id"]): n
+                         for n in g["nodes"] if n["target_kind"] == "tool_call"}
+            input_hash = hashlib.sha256(canonicalize((root/"input/run.json").read_bytes())).hexdigest()
+            def records():
+                for draft in rules.evaluate(trajectory,coverage=revision["coverage"],facts=g["facts"],schemas=g["evaluator"]["config"].get("tool_schemas",{})):
+                    node = nodes[draft["target"]] if draft["target"] else None
+                    evidence = [{"kind":"artifact","id":source["artifact_id"],"sha256":source["sha256"],"pointer":draft["pointer"]},
+                                {"kind":"input_manifest","id":run.owner.id,"sha256":input_hash,"pointer":"/grading/facts"}]
+                    yield score(run,draft["metric_key"],draft["value"],kind=draft["target_kind"],target=node,status=draft["status"],reason=draft["reason_code"],value_type=draft["value_type"],unit=draft["unit"],evidence=evidence,explanation=draft["explanation"])
+            if paged:
+                artifact = metric_pages.write_scores(shared, run, records())
+                outputs.append({"artifact": artifact, "source_path": "shared/" + artifact["artifact_id"] + ".json"})
+            else:
+                scores.extend(records())
         elif g["mode"]=="verifier_replay":
             from harbor.trial.trial import Trial
             from harbor.trial.regrade import RegradeTrial

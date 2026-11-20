@@ -73,25 +73,28 @@ type MetricSelection struct {
 }
 
 type AssessmentItem struct {
-	SampleID          string            `json:"sample_id"`
-	CaseID            string            `json:"case_id"`
-	CaseRevision      string            `json:"case_revision"`
-	ProfileID         string            `json:"profile_id"`
-	RepeatIndex       int               `json:"repeat_index"`
-	InputSHA256       string            `json:"input_sha256"`
-	AttemptID         string            `json:"attempt_id"`
-	DefaultAttemptID  string            `json:"default_attempt_id"`
-	Ordinal           int               `json:"ordinal"`
-	ReplacementReason string            `json:"replacement_reason"`
-	State             domain.State      `json:"state"`
-	Stopped           bool              `json:"resources_stopped"`
-	Cancelled         bool              `json:"cancelled"`
-	NormalCompletion  bool              `json:"normal_completion"`
-	ErrorCategory     string            `json:"error_category"`
-	ErrorSource       string            `json:"error_source"`
-	MissingReason     string            `json:"missing_reason"`
-	Interventions     []Intervention    `json:"interventions"`
-	Metrics           []MetricSelection `json:"metrics"`
+	BinaryPassNotApplicable bool                `json:"binary_pass_not_applicable,omitempty"`
+	Performance             *AttemptPerformance `json:"performance,omitempty"`
+	LedgerCost              *Cost               `json:"ledger_cost,omitempty"`
+	SampleID                string              `json:"sample_id"`
+	CaseID                  string              `json:"case_id"`
+	CaseRevision            string              `json:"case_revision"`
+	ProfileID               string              `json:"profile_id"`
+	RepeatIndex             int                 `json:"repeat_index"`
+	InputSHA256             string              `json:"input_sha256"`
+	AttemptID               string              `json:"attempt_id"`
+	DefaultAttemptID        string              `json:"default_attempt_id"`
+	Ordinal                 int                 `json:"ordinal"`
+	ReplacementReason       string              `json:"replacement_reason"`
+	State                   domain.State        `json:"state"`
+	Stopped                 bool                `json:"resources_stopped"`
+	Cancelled               bool                `json:"cancelled"`
+	NormalCompletion        bool                `json:"normal_completion"`
+	ErrorCategory           string              `json:"error_category"`
+	ErrorSource             string              `json:"error_source"`
+	MissingReason           string              `json:"missing_reason"`
+	Interventions           []Intervention      `json:"interventions"`
+	Metrics                 []MetricSelection   `json:"metrics"`
 	// Hashes and public configuration only; no credential reference/host paths.
 	Conditions    map[string]string    `json:"conditions"`
 	Configuration *PublicConfiguration `json:"configuration,omitempty"`
@@ -117,20 +120,22 @@ type Operation struct {
 }
 
 type AssessmentManifest struct {
-	Dataset         *domain.DatasetSelection `json:"dataset,omitempty"`
-	Schema          string                   `json:"schema"`
-	ExperimentID    string                   `json:"experiment_id"`
-	RulesVersion    string                   `json:"rules_version"`
-	Cutoff          time.Time                `json:"cutoff"`
-	Partial         bool                     `json:"partial"`
-	SourceKind      string                   `json:"source_kind"`
-	Protocol        Protocol                 `json:"protocol"`
-	SelectionPolicy string                   `json:"selection_policy"`
-	ProfileIDs      []string                 `json:"profile_ids"`
-	RepeatCount     int                      `json:"repeat_count,omitempty"`
-	RepeatPolicy    *domain.RepeatPolicy     `json:"repeat_policy,omitempty"`
-	Items           []AssessmentItem         `json:"items"`
-	Operations      []Operation              `json:"operations"`
+	HarborMetrics   map[string]HarborMetricSet `json:"harbor_metrics,omitempty"`
+	RequestLedger   bool                       `json:"request_ledger,omitempty"`
+	Dataset         *domain.DatasetSelection   `json:"dataset,omitempty"`
+	Schema          string                     `json:"schema"`
+	ExperimentID    string                     `json:"experiment_id"`
+	RulesVersion    string                     `json:"rules_version"`
+	Cutoff          time.Time                  `json:"cutoff"`
+	Partial         bool                       `json:"partial"`
+	SourceKind      string                     `json:"source_kind"`
+	Protocol        Protocol                   `json:"protocol"`
+	SelectionPolicy string                     `json:"selection_policy"`
+	ProfileIDs      []string                   `json:"profile_ids"`
+	RepeatCount     int                        `json:"repeat_count,omitempty"`
+	RepeatPolicy    *domain.RepeatPolicy       `json:"repeat_policy,omitempty"`
+	Items           []AssessmentItem           `json:"items"`
+	Operations      []Operation                `json:"operations"`
 }
 
 type Rate struct {
@@ -156,22 +161,23 @@ type MetricAggregate struct {
 	Statuses     map[string]int          `json:"statuses"`
 }
 type Summary struct {
-	N                   int                        `json:"n_planned"`
-	P                   int                        `json:"n_passed"`
-	F                   int                        `json:"n_failed"`
-	V                   int                        `json:"n_valid"`
-	Buckets             map[string]int             `json:"buckets"`
-	ErrorSources        map[string]int             `json:"error_sources"`
-	Planned             Rate                       `json:"planned_pass_rate"`
-	ProvisionalPlanned  Rate                       `json:"provisional_planned_pass_rate"`
-	Valid               Rate                       `json:"valid_pass_rate"`
-	Coverage            Rate                       `json:"grading_coverage"`
-	Metrics             map[string]MetricAggregate `json:"metrics"`
-	SelectedCost        Cost                       `json:"selected_attempt_known_cost_usd"`
-	OperationCost       Cost                       `json:"experiment_operation_known_cost_usd"`
-	OtherCosts          map[string]Cost            `json:"other_operation_costs"`
-	OperationInProgress bool                       `json:"operation_in_progress"`
-	Repeats             *RepeatSummary             `json:"repeats,omitempty"`
+	Performance         map[string]PerformanceMetric `json:"performance,omitempty"`
+	N                   int                          `json:"n_planned"`
+	P                   int                          `json:"n_passed"`
+	F                   int                          `json:"n_failed"`
+	V                   int                          `json:"n_valid"`
+	Buckets             map[string]int               `json:"buckets"`
+	ErrorSources        map[string]int               `json:"error_sources"`
+	Planned             Rate                         `json:"planned_pass_rate"`
+	ProvisionalPlanned  Rate                         `json:"provisional_planned_pass_rate"`
+	Valid               Rate                         `json:"valid_pass_rate"`
+	Coverage            Rate                         `json:"grading_coverage"`
+	Metrics             map[string]MetricAggregate   `json:"metrics"`
+	SelectedCost        Cost                         `json:"selected_attempt_known_cost_usd"`
+	OperationCost       Cost                         `json:"experiment_operation_known_cost_usd"`
+	OtherCosts          map[string]Cost              `json:"other_operation_costs"`
+	OperationInProgress bool                         `json:"operation_in_progress"`
+	Repeats             *RepeatSummary               `json:"repeats,omitempty"`
 }
 
 // Ranges only include measured durations or complete costs of independent
@@ -189,7 +195,7 @@ type CaseRepeats struct {
 	ValidRepeats   int         `json:"valid_repeats"`
 	PassCount      int         `json:"pass_count"`
 	FailCount      int         `json:"fail_count"`
-	Classification string      `json:"classification" enum:"all_pass,all_fail,mixed,incomplete"`
+	Classification string      `json:"classification" enum:"all_pass,all_fail,mixed,incomplete,not_applicable"`
 	ValidPassRate  Rate        `json:"valid_pass_rate"`
 	LatencyMS      RepeatRange `json:"end_to_end_ms"`
 	CostUSD        RepeatRange `json:"complete_cost_usd"`

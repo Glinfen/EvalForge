@@ -6,8 +6,10 @@ import (
 	"agentcontrolplane/internal/runner"
 	"agentcontrolplane/internal/store"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,16 +24,37 @@ type ReadinessProbe interface {
 	CheckResources(context.Context, []string) (string, []string)
 }
 type WorkerReadinessProbe struct {
-	CLI                 runner.Commander
-	DataRoot            string
-	MinFreeDiskBytes    uint64
-	CredentialAllowlist map[string]bool
-	localImageIDs       map[string]bool
+	meterChain                  []string
+	CLI                         runner.Commander
+	DataRoot                    string
+	MinFreeDiskBytes            uint64
+	CredentialAllowlist         map[string]bool
+	localImageIDs               map[string]bool
+	MeterHealth, Deployment     string
+	meterAccount, meterProvider string
 }
 
 // Keep the positive local-ID inventory for this scan only. Registry digest
 // references and IDs absent from the listing still go through Docker inspect.
 func (p WorkerReadinessProbe) forScan(ctx context.Context) ReadinessProbe {
+	if p.MeterHealth != "" {
+		req, err := http.NewRequestWithContext(ctx, "GET", p.MeterHealth, nil)
+		if err == nil {
+			res, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+			if err == nil {
+				var v struct {
+					Account, Provider, Deployment string
+					Chain                         []string `json:"certificate_chain"`
+				}
+				if res.StatusCode == 200 && json.NewDecoder(res.Body).Decode(&v) == nil && v.Deployment == p.Deployment {
+					p.meterAccount = v.Account
+					p.meterProvider = v.Provider
+					p.meterChain = v.Chain
+				}
+				res.Body.Close()
+			}
+		}
+	}
 	if p.CLI == nil {
 		p.CLI = runner.DockerCLI{}
 	}
@@ -46,6 +69,9 @@ func (p WorkerReadinessProbe) forScan(ctx context.Context) ReadinessProbe {
 }
 
 func (p WorkerReadinessProbe) HasCredential(reference string) bool {
+	if p.MeterHealth != "" {
+		return p.CredentialAllowlist[reference] && reference == p.meterAccount
+	}
 	return p.CredentialAllowlist[reference] && os.Getenv(reference) != ""
 }
 func (p WorkerReadinessProbe) CheckResources(ctx context.Context, images []string) (string, []string) {
@@ -161,24 +187,38 @@ func (s *Service) RefreshReadiness(ctx context.Context, probe ReadinessProbe) er
 		probe = p.forScan(ctx)
 	}
 	st := store.New(s.Pool)
+	if s.HarborImage != "" {
+		if err = s.refreshMemberHealth(ctx, st, data, probe); err != nil {
+			return err
+		}
+	}
 	for _, p := range data.profiles {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		r := domain.Readiness{DeploymentID: s.deployment(), ProfileID: p.ID, ConfigSHA256: p.ConfigSHA256, ExecutorImage: p.Config.ExecutorImage, AdapterVersion: p.Config.Versions.Adapter, CredentialState: "unknown", ResourceState: "unknown", ReasonCodes: []string{}, CheckedAt: time.Now().UTC(), PreparationSHA256: preparationHash(data.preparations[p.ID])}
 		if p.Config.Validate(p.SourceKind) == nil {
-			// Fake never calls HasCredential, even when arbitrary variables exist.
-			if p.SourceKind == "fake" || probe.HasCredential(p.Config.CredentialRef) {
-				r.CredentialState = "configured"
-			} else {
-				r.CredentialState = "unconfigured"
-			}
 			images, ok := preparationImages(p, data.preparations[p.ID], data)
+			if s.HarborImage != "" {
+				images = []string{p.Config.ExecutorImage}
+				ok = data.preparations[p.ID] != nil
+			}
 			if ok {
 				r.ResourceState, r.ReasonCodes = probe.CheckResources(ctx, images)
 			} else {
 				r.ResourceState = "not_ready"
 				r.ReasonCodes = []string{"preparation_incomplete"}
+			}
+			// Fake never probes a credential or a remote meter.
+			r.CredentialState = "configured"
+			if p.SourceKind == "real" {
+				switch actual, production := probe.(WorkerReadinessProbe); {
+				case !probe.HasCredential(p.Config.CredentialRef):
+					r.CredentialState = "unconfigured"
+				case production && actual.MeterHealth != "" && (actual.meterProvider != p.Config.Provider || p.Config.Metering == nil || !p.Config.Metering.Trusts(actual.meterChain)):
+					r.ResourceState = "not_ready"
+					r.ReasonCodes = append(r.ReasonCodes, "meter_route_unverified")
+				}
 			}
 		}
 		if err = st.PutReadiness(ctx, r); err != nil {

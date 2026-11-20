@@ -13,6 +13,11 @@ test("comparison displays server-selected grades, paired deltas and evidence lin
     attempt_id: id(n + 4),
     ordinal: 1,
     state: "succeeded",
+    performance: {
+      request_source: "gateway",
+      requests: [{ id: id(31), outcome: "success" }],
+      rewards: { reward: 0 },
+    },
     metrics: [
       {
         metric: "latency.end_to_end_ms",
@@ -29,6 +34,24 @@ test("comparison displays server-selected grades, paired deltas and evidence lin
         ],
       },
       { metric: "cost.known_usd", missing_reason: "cost_unknown", scores: [] },
+      {
+        metric: "tool.execution_success",
+        grade_run_id: id(50),
+        scores: [
+          {
+            score_id: id(51),
+            grade_run_id: id(50),
+            target_key: "tool-39",
+            status: "valid",
+            value: 0,
+            target_ref: {
+              trace_revision_id: id(52),
+              step_id: 7,
+              call_id: "failed-tool-call",
+            },
+          },
+        ],
+      },
     ],
   });
   await page.route("**/api/v2/**", async (route) => {
@@ -45,6 +68,7 @@ test("comparison displays server-selected grades, paired deltas and evidence lin
         ? {
             id: id(20),
             name: "配对验收",
+            plan: { case_ids: ["paired-case"], repeat_count: 1 },
             source_kind: "fake",
             created_at: "2026-11-11T00:00:00Z",
             state: "completed",
@@ -60,7 +84,25 @@ test("comparison displays server-selected grades, paired deltas and evidence lin
                   n_passed: 1,
                   n_planned: 1,
                   n_valid: 1,
-                  planned_pass_rate: { value: 1 },
+                  performance: Object.fromEntries(
+                    ["usage.cache_hit_rate", "tool.execution_success"].map(
+                      (key) => [
+                        key,
+                        {
+                          kind: "rate",
+                          value: 0.5,
+                          numerator: 1,
+                          denominator: 2,
+                          valid: 1,
+                          total: 1,
+                          statuses: { valid: 1 },
+                          attempt_ids: [id(5)],
+                        },
+                      ],
+                    ),
+                  ),
+                  planned_pass_rate: { value: 1, numerator: 1, denominator: 1 },
+                  valid_pass_rate: { value: 1, numerator: 1, denominator: 1 },
                   buckets: gradePending ? { pending: 1 } : { passed: 1 },
                   grading_coverage: { numerator: 1, denominator: 1 },
                   selected_attempt_known_cost_usd: {
@@ -74,7 +116,11 @@ test("comparison displays server-selected grades, paired deltas and evidence lin
                 [id(1)]: { bucket: gradePending ? "pending" : "passed" },
                 [id(2)]: { bucket: "failed" },
               },
-              manifest: { items: [item(1), item(2)] },
+              manifest: {
+                experiment_id: id(20),
+                cutoff: "2026-11-11T00:05:00Z",
+                items: [item(1), item(2)],
+              },
               comparison: {
                 compatible: true,
                 declared_variables: ["agent", "model"],
@@ -118,11 +164,32 @@ test("comparison displays server-selected grades, paired deltas and evidence lin
   await expect(page.getByText(/计划通过率差：100/)).toBeVisible();
   await expect(page.getByText("端到端耗时：1000 ms")).toBeVisible();
   await expect(page.getByText("端到端耗时：2000 ms")).toBeVisible();
-  await expect(page.getByText(/已知费用：cost_unknown/).first()).toBeVisible();
+  await expect(
+    page.getByText(/历史费用待核实（cost_unknown）/).first(),
+  ).toBeVisible();
+  const evidence = page
+    .locator("details")
+    .filter({ has: page.getByRole("button", { name: "输入缓存命中率" }) })
+    .last();
+  await page.getByText("性能指标与证据", { exact: true }).first().click();
+  await evidence.getByRole("button", { name: "输入缓存命中率" }).click();
+  await evidence.getByText("1 笔物理请求").click();
+  await expect(evidence.getByRole("link", { name: id(31) })).toHaveAttribute(
+    "href",
+    new RegExp("request=" + id(31) + "&page=1&cutoff="),
+  );
+  await evidence.getByRole("button", { name: "工具执行成功率" }).click();
+  await evidence.getByText("工具调用证据（1）").click();
+  await expect(
+    evidence.getByRole("link", { name: "failed-tool-call" }),
+  ).toHaveAttribute(
+    "href",
+    `/attempts/${id(5)}?trace=${id(52)}&node=tool-39&step=7&grade=${id(50)}`,
+  );
   await expect(
     page.getByRole("link", { name: "查看轨迹" }).first(),
   ).toHaveAttribute("href", `/attempts/${id(5)}`);
-  await page.getByText("所选评分版本（2 项）").first().click();
+  await page.getByText("所选评分版本（3 项）").first().click();
   await expect(
     page.getByRole("link", { name: "评分记录 1 · rules@2" }).first(),
   ).toHaveAttribute("href", `/attempts/${id(5)}?grade=${id(7)}`);
@@ -163,7 +230,10 @@ test("cancel waits for cleanup and retry requires a new-execution confirmation",
         return route.fulfill({ status: 401, json: { detail: "凭据过期" } });
       await route.fulfill({
         status: 202,
-        json: { attempt_id: retryKeys.length === 3 ? id(2) : id(8), sample_id: id(3) },
+        json: {
+          attempt_id: retryKeys.length === 3 ? id(2) : id(8),
+          sample_id: id(3),
+        },
       });
       return;
     }
@@ -172,11 +242,33 @@ test("cancel waits for cleanup and retry requires a new-execution confirmation",
       : path.endsWith("/trace-revisions")
         ? stopped
           ? [
-              { id: id(5), current: false, coverage: "gapped", converter_revision: "early" },
-              { id: id(6), current: true, coverage: "complete", converter_revision: "final" },
-              { id: id(7), current: false, coverage: "gapped", converter_revision: "other" },
+              {
+                id: id(5),
+                current: false,
+                coverage: "gapped",
+                converter_revision: "early",
+              },
+              {
+                id: id(6),
+                current: true,
+                coverage: "complete",
+                converter_revision: "final",
+              },
+              {
+                id: id(7),
+                current: false,
+                coverage: "gapped",
+                converter_revision: "other",
+              },
             ]
-          : [{ id: id(5), current: true, coverage: "gapped", converter_revision: "early" }]
+          : [
+              {
+                id: id(5),
+                current: true,
+                coverage: "gapped",
+                converter_revision: "early",
+              },
+            ]
         : path.endsWith("/nodes")
           ? { items: [], has_more: false }
           : path.endsWith("/events")
@@ -224,7 +316,9 @@ test("cancel waits for cleanup and retry requires a new-execution confirmation",
   await expect(page.getByText(/cleanup-finished/)).toBeVisible();
   await expect(page.getByText("轨迹版本 2 · complete · final")).toBeVisible();
   await expect(page.getByText(/证据完整性：complete · 已结束/)).toBeVisible();
-  await page.getByText("轨迹版本 2 · complete · final", { exact: true }).click();
+  await page
+    .getByText("轨迹版本 2 · complete · final", { exact: true })
+    .click();
   await page.getByText("轨迹版本 1 · gapped · early", { exact: true }).click();
   await expect(page.getByText(/证据完整性：gapped · 已结束/)).toBeVisible();
   await page.reload();

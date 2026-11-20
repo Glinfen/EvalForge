@@ -59,6 +59,8 @@ async def trial_once(root):
         spec["barrier"] = read_json(root / "input" / "test-barrier.json")["point"]
     config = config_for(spec, root / "input" / "task", shared)
     if run.snapshot.source_kind == "real":
+        if run.snapshot.config.metering is None:
+            raise ValueError("metering_required: a new execution needs an operation-scoped route")
         from acp_executor.catalog import configure_real
         config = configure_real(config, run, root / "input" / "task")
     else:
@@ -72,6 +74,8 @@ async def trial_once(root):
         # PatchLoop's child process needs a finite deadline to stop before grading.
         # When Harbor declares no agent limit, only the outer worker lease bounds it.
         trial.agent.runtime_timeout_sec = trial.agent_timeout_sec or run.snapshot.config.budget.hard_ms / 1000
+        trial.agent.setup_timeout_sec = trial.agent_setup_timeout_sec or float("inf")
+        trial.agent.hard_deadline = time.monotonic() + (datetime.fromisoformat(launch.deadline) - datetime.now(timezone.utc)).total_seconds()
     from acp_executor.grade import attach_measurements, bundle_trial, verifier_record
     verifier_failure = {}
     measured = attach_measurements(trial, preparing_at, verifier_failure)
@@ -101,12 +105,17 @@ async def trial_once(root):
     # reason without introducing an unsupported cross-language category.
     error = None if failure is None or verifier_failed else {"category": "timeout" if agent_timed_out else "agent_error", "stage": "agent",
         "native_type": failure.exception_type, "message": "Harbor trial reported an error"}
+    if record.get("error_stage"):
+        error = {"category": record["error_category"], "stage": record["error_stage"],
+                 "native_type": record["native_type"], "message": record.get("primary_error") or "Harbor verifier was not started"}
     execution = result.agent_execution
     duration = max(0, int((execution.finished_at - execution.started_at).total_seconds() * 1000)) if execution and execution.started_at and execution.finished_at else 0
     # Go publishes verifier evidence and scores after physical stop confirmation.
     verifier_error = None if record["state"] == "succeeded" else {
         "category": "verifier_error", "stage": "verifying", "native_type": verifier_failure.get("native_type") or (failure.exception_type if verifier_failed else "MissingVerifierResult"),
         "message": "Harbor verifier result unavailable"}
+    if record.get("error_stage"):
+        verifier_error = error
     payload = {"protocol_version": "2.0", "owner": run.owner.model_dump(),
         "attempt_id": run.attempt_id, "sample_id": run.sample_id, "input_sha256": run.input_sha256,
         "actual_versions": run.required_versions.model_dump(),

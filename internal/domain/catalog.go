@@ -84,7 +84,7 @@ var catalogModel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*(/[a-zA-Z0-9][
 
 func (p Preparation) Validate(profile ProfileV2, now time.Time) error {
 	e := p.Evidence
-	if len(e.DatasetManifestSHA256s) == 0 || len(e.DatasetManifestSHA256s) > 50 {
+	if len(e.DatasetManifestSHA256s) == 0 && e.Source != "scripted_endpoint" || len(e.DatasetManifestSHA256s) > 50 {
 		return errors.New("preparation must bind reviewed datasets")
 	}
 	seen := map[string]bool{}
@@ -94,7 +94,7 @@ func (p Preparation) Validate(profile ProfileV2, now time.Time) error {
 		}
 		seen[hash] = true
 	}
-	if !OneOf(p.State, "prepared", "verified", "disabled") || p.CheckedAt.IsZero() || p.CheckedAt.Nanosecond()%1000 != 0 || p.CheckedAt.After(now) || e.Versions != profile.Config.Versions || !SHA256Pattern.MatchString(e.ProofSHA256) || !OneOf(e.Source, "administrator", "fake_contract", "real_acceptance") || !OneOf(e.Connectivity, "reachable", "unreachable", "unknown", "not_applicable") {
+	if !OneOf(p.State, "prepared", "verified", "disabled") || p.CheckedAt.IsZero() || p.CheckedAt.Nanosecond()%1000 != 0 || p.CheckedAt.After(now) || e.Versions != profile.Config.Versions || !SHA256Pattern.MatchString(e.ProofSHA256) || !OneOf(e.Source, "administrator", "fake_contract", "real_acceptance", "scripted_endpoint") || !OneOf(e.Connectivity, "reachable", "unreachable", "unknown", "not_applicable") {
 		return errors.New("invalid preparation evidence")
 	}
 	for _, v := range []string{e.Budgets.Time, e.Budgets.Tokens, e.Budgets.Cost} {
@@ -110,7 +110,7 @@ func (p Preparation) Validate(profile ProfileV2, now time.Time) error {
 			if e.Source != "fake_contract" || e.AcceptanceManifestSHA256 != "" {
 				return errors.New("fake verification requires fake contract evidence")
 			}
-		} else if e.Source != "real_acceptance" || !SHA256Pattern.MatchString(e.AcceptanceManifestSHA256) || e.Connectivity != "reachable" {
+		} else if !OneOf(e.Source, "real_acceptance", "scripted_endpoint") || e.Source == "real_acceptance" && !SHA256Pattern.MatchString(e.AcceptanceManifestSHA256) || e.Connectivity != "reachable" {
 			return errors.New("real verification requires completed acceptance evidence")
 		}
 	}

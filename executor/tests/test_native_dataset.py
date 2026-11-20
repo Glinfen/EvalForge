@@ -138,7 +138,7 @@ def test_separate_verifier_uses_harbor_artifact_and_regrade_rules(tmp_path):
     doc = publish(parser().parse_args(["--path", str(root), "--output", str(out)]),
                   bindings={p.name: binding(p) for p in tasks})
     rows = {m["id"]: m for m in doc["manifest"]["harbor"]["members"]}
-    assert rows["dedicated"]["reason"] == "unsupported_environment"
+    assert rows["dedicated"]["reason"] == "verifier_image_required"
     assert rows["implicit"]["replay"] and rows["named"]["replay"]
     for evaluator in json.loads((out / "catalog.json").read_bytes())["evaluators"]:
         config = evaluator["config"]
@@ -164,7 +164,7 @@ def test_native_directory_registry_install_and_trial(tmp_path, monkeypatch):
     inventory = {m["id"]: m for m in dataset["manifest"]["harbor"]["members"]}
     assert inventory["missing-image"]["reason"] == "image_required"
     assert inventory["malformed"]["reason"] == "invalid_task"
-    assert inventory["unsupported"]["reason"] == "unsupported_environment"
+    assert inventory["unsupported"]["reason"] == "hardware_unavailable"
     assert inventory["host-variable"]["reason"] == "unsupported_policy"
     assert not inventory["alpha"]["replay"] and inventory["beta"]["replay"]
     evaluators = json.loads((out / "catalog.json").read_bytes())["evaluators"]
