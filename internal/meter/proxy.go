@@ -116,21 +116,24 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), s.Deadline)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(p.Upstream, "/")+path, io.NopCloser(bytes.NewReader(body)))
-	if err != nil {
-		fail(503, "meter_route_unavailable")
-		return
-	}
-	req.ContentLength = int64(len(body))
-	req.Header.Set("Content-Type", "application/json")
-	if encoding != "" {
-		req.Header.Set("Content-Encoding", encoding)
-	}
-	req.Header.Set("Authorization", "Bearer "+p.Key)
-	req.Header.Set("Accept-Encoding", "identity")
-	for _, k := range []string{"Accept", "OpenAI-Beta"} {
-		if v := r.Header.Get(k); v != "" {
-			req.Header.Set(k, v)
+	var req *http.Request
+	if !s.Scripted {
+		req, err = http.NewRequestWithContext(ctx, "POST", strings.TrimRight(p.Upstream, "/")+path, io.NopCloser(bytes.NewReader(body)))
+		if err != nil {
+			fail(503, "meter_route_unavailable")
+			return
+		}
+		req.ContentLength = int64(len(body))
+		req.Header.Set("Content-Type", "application/json")
+		if encoding != "" {
+			req.Header.Set("Content-Encoding", encoding)
+		}
+		req.Header.Set("Authorization", "Bearer "+p.Key)
+		req.Header.Set("Accept-Encoding", "identity")
+		for _, k := range []string{"Accept", "OpenAI-Beta"} {
+			if v := r.Header.Get(k); v != "" {
+				req.Header.Set(k, v)
+			}
 		}
 	}
 	client := opaque(r.Header.Get("X-Client-Request-Id"))
@@ -139,9 +142,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n := int(ordinal)
 		meta.Retry = &n
 	}
-	id, _, err := p.Ledger.BeginRequest(ctx, s, path, meta)
+	intentStarted := time.Now()
+	id, databaseStart, err := p.Ledger.BeginRequest(ctx, s, path, meta)
 	if err != nil {
+		if s.Owner.Kind == "assistant" && errors.Is(err, pgx.ErrNoRows) {
+			fail(429, "assistant_request_limit_or_closed")
+			return
+		}
 		fail(503, "meter_intent_unavailable")
+		return
+	}
+	if s.Scripted {
+		p.serveScripted(w, s, id, wire, stream)
 		return
 	}
 	if client == "" {
@@ -155,6 +167,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		duration := now.Sub(o.sent).Milliseconds()
 		o.e.RequestMS = &duration
 		o.e.Finished = &finish
+		// The DB inserted the intent sometime after intentStarted. Its timestamp
+		// plus this monotonic interval bounds the end of the charge window on
+		// the same clock, including the commit round trip. Keep the observed
+		// finish and upstream latency separately.
+		windowEnd := databaseStart.Add(now.Sub(intentStarted)).UTC()
+		o.e.TariffWindowEnd = &windowEnd
 		write, stop := context.WithTimeout(context.Background(), 8*time.Second)
 		defer stop()
 		return p.Record(write, id, o.e)

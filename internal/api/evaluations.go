@@ -37,6 +37,18 @@ func registerEvaluations(app huma.API, backend Backend) {
 		}
 		return &gradeOutput{out}, nil
 	})
+	type scoreInput struct {
+		ID      string `path:"id" format:"uuid"`
+		ScoreID string `path:"score_id" format:"uuid"`
+	}
+	type scoreOutput struct{ Body domain.Score }
+	huma.Register(app, operationV2("GET", "/attempts/{id}/scores/{score_id}", "get-attempt-score", 200), func(ctx context.Context, in *scoreInput) (*scoreOutput, error) {
+		score, err := backend.AttemptScore(ctx, in.ID, in.ScoreID)
+		if err != nil {
+			return nil, apiError(err)
+		}
+		return &scoreOutput{score}, nil
+	})
 	type gradesOutput struct{ Body service.GradePage }
 	huma.Register(app, operationV2("GET", "/attempts/{id}/grade-runs", "list-grade-runs", 200), func(ctx context.Context, in *readInput) (*gradesOutput, error) {
 		out, err := backend.Grades(ctx, in.ID, in.Cursor, in.Limit)

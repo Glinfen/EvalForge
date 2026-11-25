@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ("README.md", "go.mod", "go.sum", "compose.yaml", ".env.example", ".dockerignore", ".gitignore", "reference/sources.lock.json")
 TREES = ("cmd", "internal", "migrations", "datasets", "runner", "executor", "docker", "scripts", "testdata", "tests", ".github/workflows", "web/src", "web/tests")
 EXTRA = ("executor/pyproject.toml", "executor/uv.lock", "executor/agent-bindings.example.json", "web/package.json", "web/package-lock.json", "web/index.html", "web/tsconfig.json", "web/vite.config.ts", "web/playwright.config.ts", "web/openapi.json")
+TREES += ("assistant/acp_assistant", "assistant/tests")
+EXTRA += ("assistant/README.md", "assistant/pyproject.toml", "assistant/uv.lock", "assistant/Dockerfile", "assistant/export_rubric.py")
 EXCLUDED = {".git", ".venv", "__pycache__", ".pytest_cache", "uv-cache", "node_modules", "test-results", "playwright-report", "dist", "runtime", ".mypy_cache", ".ruff_cache"}
 
 def allowed(path):

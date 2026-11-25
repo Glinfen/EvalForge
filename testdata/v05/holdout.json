@@ -1,0 +1,24 @@
+{
+  "source": "synthetic held-out observations; historical counts are in swe30.json",
+  "requests": [
+    {
+      "id": "cached-field-absent",
+      "input": 100,
+      "output": 8
+    },
+    {
+      "id": "explicit-zero",
+      "input": 100,
+      "cached": 0,
+      "output": 8
+    }
+  ],
+  "expected_cache": {
+    "valid": 1,
+    "total": 2,
+    "numerator": 0,
+    "denominator": 100
+  },
+  "expected_missing_cost_coverage": "unknown",
+  "trace_nodes": 742
+}

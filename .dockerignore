@@ -6,6 +6,9 @@
 !migrations/**
 !datasets/**
 !runner/**
+!assistant/pyproject.toml
+!assistant/uv.lock
+!assistant/acp_assistant/**
 !executor/pyproject.toml
 !executor/uv.lock
 !executor/acp_executor/**

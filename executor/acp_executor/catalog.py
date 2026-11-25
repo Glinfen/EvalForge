@@ -82,6 +82,10 @@ def registered_agent(kind, agent_version, adapter):
 
 
 def require_evaluation_mode(config):
+    if getattr(config,"candidate_cli",None) is not None:
+        if config.permission_mode != "candidate_unattended_v1" or config.versions.adapter != "harbor-candidate-cli-1" or config.candidate_cli.manifest()["name"] != config.agent_kind:
+            raise ValueError("evaluation_mode_required")
+        return
     if getattr(config,"harbor_agent",None) is not None:
         if config.permission_mode != "harbor_unattended_v1":
             raise ValueError("evaluation_mode_required")
@@ -94,6 +98,12 @@ def require_evaluation_mode(config):
 
 def validate_versions(run):
     c = run.snapshot.config
+    if c.candidate_cli is not None:
+        from harbor.agents.factory import AgentFactory
+        require_evaluation_mode(c)
+        if c.agent_kind in AgentFactory.registered_names() or importlib.metadata.version("harbor") != HARBOR_VERSION or c.candidate_cli.manifest()["version"] != run.required_versions.agent:
+            raise ValueError("use installed Harbor adapter or provide the frozen CLI version")
+        return
     if c.harbor_agent is not None:
         from harbor.agents.factory import AgentFactory
         from harbor.models.trial.config import AgentConfig
@@ -123,6 +133,8 @@ def task_policy(run, task_path, *, replay=False):
     c = run.snapshot.config
     policy = {"network": c.network and not replay, "agent_kind": c.agent_kind,
               "agent_version": c.versions.agent, "patchloop_source": PATCHLOOP_SOURCE}
+    if c.candidate_cli is not None:
+        policy["candidate_sha256"] = c.candidate_cli.candidate_sha256
     if c.harbor_agent is not None:
         from acp_executor.evidence import digest
         policy["install_key"] = digest([c.agent_kind,c.versions.agent,c.harbor_agent.model_dump()])
@@ -196,6 +208,11 @@ def configure_real(config, run, task_path, bindings=None):
                       model_api_format=ModelApiFormat.OPENAI_CHAT_COMPLETIONS if b.wire=="chat" else ModelApiFormat.OPENAI_RESPONSES)
         config.agent = AgentConfig(name=b.name, **common, kwargs=options)
         AgentFactory.run_preflight(config.agent)
+    elif c.candidate_cli is not None:
+        config.agent = AgentConfig(import_path="acp_executor.candidate_cli:CandidateCLI", **common,
+            kwargs={"package":c.candidate_cli.model_dump(), "version":c.versions.agent, "workspace":recipe["workspace"],
+                    "route":{"model":c.model,"effort":c.model_parameters.reasoning_effort,"url":c.metering.url,
+                             "has_ca":bool(c.metering.ca_pem),"credential_ref":c.credential_ref}})
     elif c.agent_kind == "codex":
         # Select Harbor's exact installed adapter, not a copy or a custom runtime.
         provider = {"name": "ACP frozen connection", "base_url": binding["base_url"],
@@ -212,7 +229,7 @@ def configure_real(config, run, task_path, bindings=None):
         config.agent = AgentConfig(name="codex", **common, kwargs=options)
     else:
         config.agent = AgentConfig(import_path="acp_executor.agents.patchloop:PatchLoop", **common,
-            kwargs={"acp_config": c.model_dump(mode="json",exclude={"harbor_agent"}), "acp_binding": binding,
+            kwargs={"acp_config": c.model_dump(mode="json",exclude={"harbor_agent","candidate_cli"}), "acp_binding": binding,
                     "acp_recipe": recipe})
     return config
 

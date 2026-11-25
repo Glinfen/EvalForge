@@ -98,6 +98,15 @@ pre {
 .ant-drawer-body .ant-form-item {
   margin-bottom: 18px;
 }
+.analysis-evidence {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.analysis-evidence small { color: #56616b; }
 :focus-visible {
   outline: 3px solid #cb8b2e;
   outline-offset: 3px;

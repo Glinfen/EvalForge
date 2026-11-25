@@ -15,28 +15,34 @@ import (
 )
 
 type Service struct {
-	Pool                     *pgxpool.Pool
-	Queue                    *river.Client[pgx.Tx]
-	Runner                   runner.Runner
-	Harbor                   runner.LifecycleV2
-	Admission                *runner.Admission
-	RealRunsEnabled          bool
-	DeploymentID             string
-	DataRoot                 string
-	AcceptanceMode           bool
-	AcceptanceManifest       *domain.AcceptancePlan
-	AcceptanceManifestSHA256 string
-	V2SubmissionsDisabled    bool
-	MeterURL, meterKey       string
-	HarborImage              string
-	HarborToolsImage         string
-	HarborBridge             HarborBridge
+	Pool                                             *pgxpool.Pool
+	Queue                                            *river.Client[pgx.Tx]
+	Runner                                           runner.Runner
+	Harbor                                           runner.LifecycleV2
+	Admission                                        *runner.Admission
+	RealRunsEnabled                                  bool
+	DeploymentID                                     string
+	DataRoot                                         string
+	AcceptanceMode                                   bool
+	AcceptanceManifest                               *domain.AcceptancePlan
+	AcceptanceManifestSHA256                         string
+	V2SubmissionsDisabled                            bool
+	MeterURL, meterKey                               string
+	HarborImage                                      string
+	HarborToolsImage                                 string
+	HarborBridge                                     HarborBridge
+	AssistantImage, AssistantProfileID, HostDataRoot string
+	MeterProvider, MeterAccount                      string
+	AssistantCLI                                     runner.Commander
+	AdapterSourceRoot, AdapterDataset, AdapterCase   string
 }
 
 func New(c config.Config, pool *pgxpool.Pool) *Service {
 	return &Service{
 		Pool: pool, DataRoot: c.DataRoot, DeploymentID: c.DeploymentID, MeterURL: c.MeterURL, meterKey: c.APIToken, HarborImage: c.HarborImage, HarborToolsImage: c.HarborToolsImage,
-		HarborBridge:    remoteHarborBridge(c.HarborWorkerURL, c.APIToken),
+		AdapterSourceRoot: c.AdapterSourceRoot, AdapterDataset: c.AdapterDataset, AdapterCase: c.AdapterCase,
+		HarborBridge:   remoteHarborBridge(c.HarborWorkerURL, c.APIToken),
+		AssistantImage: c.AssistantImage, AssistantProfileID: c.AssistantProfileID, HostDataRoot: c.DockerDataRoot, AssistantCLI: runner.DockerCLI{}, MeterProvider: c.MeterProvider, MeterAccount: c.MeterAccount,
 		RealRunsEnabled: c.RealRunsEnabled, V2SubmissionsDisabled: !c.V2SubmissionsEnabled,
 		AcceptanceMode: c.AcceptanceMode, AcceptanceManifest: c.AcceptanceManifest,
 		AcceptanceManifestSHA256: c.AcceptanceManifestSHA256,

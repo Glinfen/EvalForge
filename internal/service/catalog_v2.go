@@ -88,7 +88,7 @@ func (s *Service) catalogView(data catalogState, now time.Time) CatalogView {
 	}
 	for _, p := range data.profiles {
 		prep, r := data.preparations[p.ID], data.readiness[p.ID]
-		errs, warnings := s.profileIssues(p, prep, r, now, false)
+		errs, warnings := s.profileIssues(p, prep, r, now, false, false)
 		if s.V2SubmissionsDisabled {
 			errs = append(errs, issue("submissions_disabled", "profile_ids", p.ID))
 		}

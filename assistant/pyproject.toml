@@ -1,0 +1,13 @@
+[project]
+name = "acp-analysis-assistant"
+version = "0.5.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "openhands-sdk==1.63.0",
+    "litellm==1.108.3",
+    "jsonschema>=4.26,<5",
+    "openhands-tools==1.63.0",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]

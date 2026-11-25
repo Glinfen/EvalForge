@@ -25,22 +25,45 @@ const states: Record<string, string> = {
   unknown: "无法核实",
   conflict: "回执冲突",
 };
-export default function UsagePanel({ id }: { id: string }) {
-  const [search]=useSearchParams();
-  const [page, setPage] = useState(Math.max(1,Number(search.get("page"))||1)),
-    [cutoff, setCutoff] = useState<string|undefined>(search.get("cutoff")||undefined);
+export default function UsagePanel({
+  id,
+  assistant = false,
+}: {
+  id: string;
+  assistant?: boolean;
+}) {
+  const [search] = useSearchParams();
+  const [page, setPage] = useState(
+      assistant ? 1 : Math.max(1, Number(search.get("page")) || 1),
+    ),
+    [cutoff, setCutoff] = useState<string | undefined>(
+      assistant ? undefined : search.get("cutoff") || undefined,
+    );
   const limit = 20;
   const query = useQuery({
-    queryKey: ["attempt-usage", id, page, cutoff],
+    queryKey: [
+      assistant ? "analysis-usage" : "attempt-usage",
+      id,
+      page,
+      cutoff,
+    ],
     queryFn: ({ signal }) =>
       result(
-        api.GET("/api/v2/attempts/{id}/usage", {
-          params: {
-            path: { id },
-            query: { limit, offset: (page - 1) * limit, cutoff },
-          },
-          signal,
-        }),
+        assistant
+          ? api.GET("/api/v2/assistant-runs/{id}/usage", {
+              params: {
+                path: { id },
+                query: { offset: (page - 1) * limit, limit, cutoff },
+              },
+              signal,
+            })
+          : api.GET("/api/v2/attempts/{id}/usage", {
+              params: {
+                path: { id },
+                query: { limit, offset: (page - 1) * limit, cutoff },
+              },
+              signal,
+            }),
       ),
   });
   const v = query.data;
@@ -115,7 +138,15 @@ export default function UsagePanel({ id }: { id: string }) {
                 },
               }}
               columns={[
-                  { title: "归档请求", render:(_,r)=>r.native_id===search.get("request")?<mark>{r.native_id}</mark>:r.native_id },
+                {
+                  title: "归档请求",
+                  render: (_, r) =>
+                    r.native_id === search.get("request") ? (
+                      <mark>{r.native_id}</mark>
+                    ) : (
+                      r.native_id
+                    ),
+                },
                 {
                   title: "输入 / 缓存 / 输出",
                   render: (_, r) =>
@@ -151,7 +182,11 @@ export default function UsagePanel({ id }: { id: string }) {
                   title: "请求",
                   render: (_, r) => (
                     <>
-                      {r.physical_request_id===search.get("request")?<mark>{r.physical_request_id}</mark>:<code>{r.physical_request_id}</code>}
+                      {r.physical_request_id === search.get("request") ? (
+                        <mark>{r.physical_request_id}</mark>
+                      ) : (
+                        <code>{r.physical_request_id}</code>
+                      )}
                       <br />
                       {r.path}
                     </>

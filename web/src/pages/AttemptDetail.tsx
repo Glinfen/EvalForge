@@ -19,13 +19,17 @@ export default function AttemptDetail() {
     navigate = useNavigate(),
     [search, setSearch] = useSearchParams(),
     [tab, setTab] = useState(
-      search.get("tab")==="usage" ? "usage" : search.get("grade") && !search.get("step") && !search.get("node")
-        ? "grades"
-        : "trace",
+      search.get("tab") === "artifacts"
+        ? "artifacts"
+        : search.get("tab") === "usage"
+          ? "usage"
+          : search.get("grade") && !search.get("step") && !search.get("node")
+            ? "grades"
+            : "trace",
     ),
     [source, setSource] =
       useState<Omit<Model<"BadCaseInput">, "category" | "status">>(),
-    [retryOpen, setRetryOpen] = useState(false),
+    [retryOpen, setRetryOpen] = useState(search.get("retry") === "1"),
     [error, setError] = useState<unknown>();
   const data = useQuery({
     queryKey: ["attempt", id],
@@ -43,18 +47,20 @@ export default function AttemptDetail() {
       api.POST("/api/v2/attempts/{id}/cancel", { params: { path: { id } } }),
     ),
   );
-  const retry = useAction(async ({sample, source}: {sample: string; source: string}, newKey) => {
-    const slot = `acp:pending-retry:v1:${sample}:${source}`;
-    const key = sessionStorage.getItem(slot) || newKey;
-    sessionStorage.setItem(slot, key);
-    const created = await result(
-      api.POST("/api/v2/samples/{id}/attempts", {
-        params: { path: { id: sample }, header: { "Idempotency-Key": key } },
-      }),
-    );
-    if (sessionStorage.getItem(slot) === key) sessionStorage.removeItem(slot);
-    return created;
-  });
+  const retry = useAction(
+    async ({ sample, source }: { sample: string; source: string }, newKey) => {
+      const slot = `acp:pending-retry:v1:${sample}:${source}`;
+      const key = sessionStorage.getItem(slot) || newKey;
+      sessionStorage.setItem(slot, key);
+      const created = await result(
+        api.POST("/api/v2/samples/{id}/attempts", {
+          params: { path: { id: sample }, header: { "Idempotency-Key": key } },
+        }),
+      );
+      if (sessionStorage.getItem(slot) === key) sessionStorage.removeItem(slot);
+      return created;
+    },
+  );
   const a = data.data;
   const catalog = useQuery({
     queryKey: ["catalog"],
@@ -180,9 +186,29 @@ export default function AttemptDetail() {
                   <Table
                     rowKey="artifact_id"
                     dataSource={a.artifacts || []}
-                    pagination={{ pageSize: 20 }}
+                    pagination={{
+                      pageSize: 20,
+                      defaultCurrent:
+                        1 +
+                        Math.floor(
+                          Math.max(
+                            0,
+                            (a.artifacts || []).findIndex(
+                              (x) => x.artifact_id === search.get("artifact"),
+                            ),
+                          ) / 20,
+                        ),
+                    }}
                     columns={[
-                      { title: "产物", dataIndex: "role" },
+                      {
+                        title: "产物",
+                        render: (_, x) =>
+                          x.artifact_id === search.get("artifact") ? (
+                            <mark>{x.role}</mark>
+                          ) : (
+                            x.role
+                          ),
+                      },
                       { title: "状态", dataIndex: "state" },
                       { title: "大小", render: (_, x) => `${x.size} bytes` },
                       {
@@ -232,7 +258,7 @@ export default function AttemptDetail() {
               {
                 key: "usage",
                 label: "请求与费用",
-                children: <UsagePanel key={id} id={id}/>,
+                children: <UsagePanel key={id} id={id} />,
               },
               {
                 key: "technical",
@@ -243,13 +269,18 @@ export default function AttemptDetail() {
           />
           <Modal
             title="重新运行会新建执行"
-            open={retryOpen}
+            open={
+              retryOpen && terminal(a.state) && a.resources_stopped === true
+            }
             onCancel={() => setRetryOpen(false)}
             okText="新建执行"
             confirmLoading={retry.isPending}
             onOk={async () => {
               try {
-                const v = await retry.mutateAsync({sample: a.sample_id, source: a.id});
+                const v = await retry.mutateAsync({
+                  sample: a.sample_id,
+                  source: a.id,
+                });
                 setRetryOpen(false);
                 navigate(`/attempts/${v.attempt_id}`);
               } catch {}

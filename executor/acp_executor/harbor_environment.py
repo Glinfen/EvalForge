@@ -64,6 +64,12 @@ class HarborEnvironment(DockerEnvironment):
             config = config.model_copy(update={"docker_image":fixed_image(native["agent_images"][install_key])})
             kwargs["task_env_config"] = config
         policy_keys = {"network", "workspace", "agent_kind", "agent_version", "patchloop_source"}
+        candidate = (acp_policy or {}).get("candidate_sha256")
+        if candidate:
+            import re
+            if not re.fullmatch(r"[0-9a-f]{64}",candidate) or install_key:
+                raise ValueError("invalid guest candidate identity")
+            policy_keys.add("candidate_sha256")
         if install_key:
             policy_keys.add("install_key")
         if acp_policy and "meter_ca_pem" in acp_policy:
@@ -71,7 +77,7 @@ class HarborEnvironment(DockerEnvironment):
             ssl.PEM_cert_to_DER_cert(acp_policy["meter_ca_pem"])
             policy_keys.add("meter_ca_pem")
         if acp_policy is not None and (set(acp_policy) != (policy_keys | {"native"} if native else policy_keys)
-                or type(acp_policy["network"]) is not bool or (not install_key and acp_policy["agent_kind"] not in {"codex", "patchloop"})
+                or type(acp_policy["network"]) is not bool or (not candidate and not install_key and acp_policy["agent_kind"] not in {"codex", "patchloop"})
                 or acp_policy["workspace"] != (workspace_path(native["workspace"]) if native else "/workspace/repo")):
             raise ValueError("unregistered runtime policy")
         real = acp_policy is not None
@@ -185,7 +191,7 @@ class HarborEnvironment(DockerEnvironment):
                 if self.acp_policy["agent_kind"] == "codex":
                     self.acp_agent_env["CODEX_HOME"] = "/installed-agent/codex-home"
             codex_version = labels.get("acp.codex_version")
-            if (labels.get("acp.patchloop_source") != self.acp_policy["patchloop_source"]
+            if not self.acp_policy.get("candidate_sha256") and (labels.get("acp.patchloop_source") != self.acp_policy["patchloop_source"]
                     or codex_version not in CODEX_BINARY_DIGESTS
                     or (self.acp_policy["agent_kind"] == "codex" and codex_version != self.acp_policy["agent_version"])):
                 raise ValueError("task image lacks the pinned agent toolchain")

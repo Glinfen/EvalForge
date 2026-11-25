@@ -17,7 +17,12 @@ import (
 )
 
 // The executor gets only this scoped bearer. The database stores its digest.
+type MeterOwner struct{ Kind, ID string }
+
 func UsageToken(key, deployment string, owner domain.Owner, input string) string {
+	return MeterToken(key, deployment, MeterOwner(owner), input)
+}
+func MeterToken(key, deployment string, owner MeterOwner, input string) string {
 	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write([]byte(strings.Join([]string{"acp.usage/1", deployment, owner.Kind, owner.ID, input}, "\x00")))
 	return hex.EncodeToString(mac.Sum(nil))
@@ -35,22 +40,32 @@ func (s *Store) EnrollUsage(ctx context.Context, owner domain.Owner, c domain.Pr
 	if c.AgentKind == "patchloop" {
 		wire = "chat"
 	}
-	if c.HarborAgent!=nil {wire=c.HarborAgent.Wire}
+	if c.CandidateCLI != nil {
+		m, err := c.CandidateCLI.Manifest()
+		if err != nil {
+			return err
+		}
+		wire = m.Wire
+	}
+	if c.HarborAgent != nil {
+		wire = c.HarborAgent.Wire
+	}
 	_, err = s.db.Exec(ctx, `INSERT INTO usage_sessions(owner_kind,owner_id,token_hash,provider,account_ref,model,effort,wire,route) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, owner.Kind, owner.ID, domain.SHA256([]byte(token)), c.Provider, c.CredentialRef, c.Model, c.ModelParameters.ReasoningEffort, wire, route)
 	return err
 }
 
 type UsageSession struct {
-	Owner                                              domain.Owner
+	Scripted                                           bool
+	Owner                                              MeterOwner
 	Deployment, Provider, Account, Model, Effort, Wire string
 	Route                                              domain.Metering
 	Deadline                                           time.Time
 }
 
 func (s *Store) UsageSession(ctx context.Context, deployment, token string) (v UsageSession, err error) {
-	err = s.db.QueryRow(ctx, `SELECT x.owner_kind,x.owner_id,x.deployment_id,s.provider,s.account_ref,s.model,s.effort,s.wire,s.route,x.deadline FROM usage_sessions s JOIN execution_sessions x USING(owner_kind,owner_id)
+	err = s.db.QueryRow(ctx, `SELECT x.owner_kind,x.owner_id,x.deployment_id,s.provider,s.account_ref,s.model,s.effort,s.wire,s.route,x.deadline,EXISTS(SELECT 1 FROM attempts a JOIN experiment_samples es ON es.task_id=a.task_id JOIN experiments e ON e.id=es.experiment_id WHERE s.owner_kind='attempt' AND a.id=s.owner_id AND e.purpose='candidate_verification') FROM usage_sessions s JOIN metering_owners x USING(owner_kind,owner_id)
 	WHERE s.token_hash=$1 AND x.deployment_id=$2 AND x.stop_requested_at IS NULL AND x.resources_stopped_at IS NULL AND x.deadline>clock_timestamp()`, domain.SHA256([]byte(token)), deployment).
-		Scan(&v.Owner.Kind, &v.Owner.ID, &v.Deployment, &v.Provider, &v.Account, &v.Model, &v.Effort, &v.Wire, &v.Route, &v.Deadline)
+		Scan(&v.Owner.Kind, &v.Owner.ID, &v.Deployment, &v.Provider, &v.Account, &v.Model, &v.Effort, &v.Wire, &v.Route, &v.Deadline, &v.Scripted)
 	return
 }
 
@@ -62,18 +77,22 @@ type RequestMeta struct {
 func (s *Store) BeginRequest(ctx context.Context, v UsageSession, path string, meta RequestMeta) (string, time.Time, error) {
 	id := uuid.NewString()
 	var at time.Time
-	err := s.db.QueryRow(ctx, `WITH active AS (SELECT owner_kind,owner_id FROM execution_sessions WHERE owner_kind=$1 AND owner_id=$2 AND deployment_id=$3 AND stop_requested_at IS NULL AND resources_stopped_at IS NULL AND deadline>clock_timestamp() FOR SHARE),
+	active := `SELECT owner_kind,owner_id FROM execution_sessions WHERE owner_kind=$1 AND owner_id=$2 AND deployment_id=$3 AND stop_requested_at IS NULL AND resources_stopped_at IS NULL AND deadline>clock_timestamp() FOR SHARE`
+	if v.Owner.Kind == "assistant" {
+		active = `UPDATE assistant_runs SET requests_started=requests_started+1 WHERE id=$2 AND deployment_id=$3 AND state='running' AND stop_requested_at IS NULL AND resources_stopped_at IS NULL AND deadline>clock_timestamp() AND requests_started<request_limit RETURNING $1::text AS owner_kind,id AS owner_id`
+	}
+	err := s.db.QueryRow(ctx, `WITH active AS (`+active+`),
 	r AS (INSERT INTO usage_requests(id,owner_kind,owner_id,path,client_request_id,logical_request_id,retry_ordinal) SELECT $4,owner_kind,owner_id,$5,$6,$7,$8 FROM active RETURNING id,started_at),
 	q AS (INSERT INTO usage_due(request_id) SELECT id FROM r) SELECT started_at FROM r`, v.Owner.Kind, v.Owner.ID, v.Deployment, id, path, meta.Client, meta.Logical, meta.Retry).Scan(&at)
 	return id, at, err
 }
 
 type Counters struct {
-	Input  *int64 `json:"input,omitempty"`
-	Cached *int64 `json:"cached,omitempty"`
-	Output *int64 `json:"output,omitempty"`
+	Input      *int64 `json:"input,omitempty"`
+	Cached     *int64 `json:"cached,omitempty"`
+	Output     *int64 `json:"output,omitempty"`
 	CacheWrite *int64 `json:"cache_write,omitempty"`
-	Reasoning *int64 `json:"reasoning,omitempty"`
+	Reasoning  *int64 `json:"reasoning,omitempty"`
 }
 type UsageEvidence struct {
 	ReportedModel   string           `json:"reported_model,omitempty"`
@@ -85,6 +104,7 @@ type UsageEvidence struct {
 	HTTP            int              `json:"http_status,omitempty"`
 	FirstOutput     *time.Time       `json:"first_output_at,omitempty"`
 	Finished        *time.Time       `json:"finished_at,omitempty"`
+	TariffWindowEnd *time.Time       `json:"tariff_window_end,omitempty"`
 	RequestMS       *int64           `json:"request_ms,omitempty"`
 	FirstDeltaMS    *int64           `json:"first_output_delta_ms,omitempty"`
 	Outcome         string           `json:"outcome,omitempty"`
@@ -104,14 +124,31 @@ func RecordUsage(ctx context.Context, pool *pgxpool.Pool, id string, e UsageEvid
 		var t domain.Metering
 		var start time.Time
 		var deployment, provider, account string
-		err := tx.QueryRow(ctx, `SELECT s.route,r.started_at,x.deployment_id,s.provider,s.account_ref FROM usage_requests r JOIN usage_sessions s USING(owner_kind,owner_id) JOIN execution_sessions x USING(owner_kind,owner_id) WHERE r.id=$1 FOR UPDATE OF r`, id).Scan(&t, &start, &deployment, &provider, &account)
+		err := tx.QueryRow(ctx, `SELECT s.route,r.started_at,x.deployment_id,s.provider,s.account_ref FROM usage_requests r JOIN usage_sessions s USING(owner_kind,owner_id) JOIN metering_owners x USING(owner_kind,owner_id) WHERE r.id=$1 FOR UPDATE OF r`, id).Scan(&t, &start, &deployment, &provider, &account)
 		if err != nil {
 			return err
 		}
 		tariff := t.Tariff
+		windowEnd := e.TariffWindowEnd
+		if windowEnd == nil {
+			windowEnd = e.Finished
+		} // Receipts spooled by earlier gateways.
 		state := "pending"
 		var native, usd *string
-		if e.Source == "native" && e.Reason == "conflicting_terminal_usage" {
+		if e.Source == "scripted_endpoint" {
+			var bound bool
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM usage_requests r JOIN adapter_candidates c ON r.owner_kind='attempt' AND c.attempt_id=r.owner_id WHERE r.id=$1)`, id).Scan(&bound)
+			if err != nil {
+				return err
+			}
+			if !bound || e.Transport != "completed" || e.Response != "acp-fixture-"+id {
+				return errors.New("unbound scripted receipt")
+			}
+			zero := "0"
+			native = &zero
+			usd = &zero
+			state = "no_charge"
+		} else if e.Source == "native" && e.Reason == "conflicting_terminal_usage" {
 			state = "conflict"
 		} else if e.Source == "invoice" {
 			if e.Response == "" || e.Currency != tariff.Currency || !domain.DecimalPattern.MatchString(e.BilledAmount) || len(e.BilledAmount) > 48 {
@@ -122,7 +159,7 @@ func RecordUsage(ctx context.Context, pool *pgxpool.Pool, id string, e UsageEvid
 			if strings.Trim(*native, "0.") == "" {
 				state = "no_charge"
 			}
-		} else if e.Source == "native" && e.Transport == "completed" && e.Counters.complete() && e.Finished != nil && tariff.Covers(start, *e.Finished) {
+		} else if e.Source == "native" && e.Transport == "completed" && e.Counters.complete() && e.Finished != nil && windowEnd != nil && tariff.Covers(start, *windowEnd) {
 			n, u := tariff.Estimate(*e.Counters.Input, *e.Counters.Cached, *e.Counters.Output)
 			native = &n
 			usd = &u
@@ -200,7 +237,7 @@ func insertRevision(ctx context.Context, tx pgx.Tx, id, state string, raw []byte
 func (s *Store) ReconcileUsage(ctx context.Context, deployment string) error {
 	_, err := s.db.Exec(ctx, `WITH due AS (
 	SELECT q.request_id,coalesce(x.resources_stopped_at,x.deadline) + interval '2 minutes' <= now() AS expired
-	FROM usage_due q JOIN usage_requests r ON r.id=q.request_id JOIN execution_sessions x USING(owner_kind,owner_id)
+	FROM usage_due q JOIN usage_requests r ON r.id=q.request_id JOIN metering_owners x USING(owner_kind,owner_id)
 	WHERE q.next_check<=now() AND x.deployment_id=$1 ORDER BY q.next_check,q.request_id LIMIT 100 FOR UPDATE OF q SKIP LOCKED),
 	a AS (INSERT INTO usage_revisions(request_id,fingerprint,state,evidence) SELECT request_id,'closed-without-receipt','unknown','{"source":"reconciliation","transport":"unknown","reason":"owner_closed_without_final_receipt","tokens":{}}'::jsonb FROM due WHERE expired ON CONFLICT DO NOTHING),
 	b AS (UPDATE usage_due q SET next_check=now()+interval '2 minutes' FROM due WHERE q.request_id=due.request_id AND NOT expired)

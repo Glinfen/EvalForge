@@ -208,7 +208,7 @@ export default function BadCaseDrawer({
               detail.data?.revision.annotation || {
                 category: "unknown",
                 status: "open",
-                notes: "",
+                notes: source?.notes || "",
               }
             }
           >

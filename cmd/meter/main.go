@@ -67,7 +67,36 @@ func run() error {
 	health.Handle("GET /ready", proxy)
 	internal := &http.Server{Addr: ":8081", Handler: health, ReadHeaderTimeout: 10 * time.Second}
 	public := &http.Server{Addr: ":8443", Handler: proxy, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}}
-	fail := make(chan error, 2)
+	fail := make(chan error, 3)
+	if path := os.Getenv("ACP_ASSISTANT_SOCKET"); path != "" {
+		// This dedicated volume contains no TLS keys or upstream credentials.
+		if st, e := os.Lstat(path); e == nil {
+			if st.Mode()&os.ModeSocket == 0 {
+				return errors.New("unexpected assistant socket path")
+			}
+			if conn, e := net.DialTimeout("unix", path, time.Second); e == nil {
+				conn.Close()
+				return errors.New("assistant socket already active")
+			}
+			if e = os.Remove(path); e != nil {
+				return e
+			}
+		} else if !os.IsNotExist(e) {
+			return e
+		}
+		listener, e := net.Listen("unix", path)
+		if e != nil {
+			return e
+		}
+		defer listener.Close()
+		if e = os.Chmod(path, 0600); e != nil {
+			return e
+		}
+		onlyChat := http.NewServeMux()
+		onlyChat.Handle("POST /v1/chat/completions", proxy)
+		local := &http.Server{Handler: onlyChat, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+		go func() { fail <- local.Serve(listener) }()
+	}
 	go func() { fail <- internal.ListenAndServe() }()
 	go func() { fail <- public.ListenAndServeTLS("", "") }()
 	return <-fail

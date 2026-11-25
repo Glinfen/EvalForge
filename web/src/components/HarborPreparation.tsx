@@ -14,6 +14,7 @@ import { Link } from "react-router-dom";
 import { api, Model, result } from "../api/client";
 import { useAction } from "../api/actions";
 import { Failure } from "./Common";
+import AdapterIntake from "./AdapterIntake";
 
 const slot = "acp:harbor-preparation:v1";
 type Dataset = Model<"HarborDatasetRef">;
@@ -274,6 +275,7 @@ export default function HarborPreparation({
   const busy = inspect.isPending || confirm.isPending;
   return (
     <div className="stack">
+      <AdapterIntake profiles={profiles} />
       <Form layout="vertical" disabled={busy}>
         <Form.Item label="题集与版本" htmlFor="harbor-dataset">
           <Select

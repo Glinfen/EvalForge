@@ -147,6 +147,9 @@ func (s *Service) checkExecutionPreflight(ctx context.Context, st *store.Store, 
 	if err = json.Unmarshal(e.Plan, &plan); err != nil {
 		return err
 	}
+	if domain.OneOf(e.Purpose, "candidate_verification", "candidate_live_smoke") {
+		return s.checkCandidateAttempt(ctx, st, sampleID, e)
+	}
 	_, _, err = s.checkSubmission(ctx, st, plan.PreflightInput)
 	return err
 }
@@ -167,67 +170,71 @@ func (s *Service) CreateExperiment(ctx context.Context, key string, input Experi
 		if err != nil {
 			return ExperimentCreated{}, err
 		}
-		evaluators := EvaluationPlan{Protocol: experimentProtocol(input), SchemaVersion: domain.ProtocolV2, Evaluators: []domain.PlannedEvaluator{}}
-		byCase := map[string]string{}
-		var dataset domain.DatasetV2
-		for _, d := range data.datasets {
-			if d.ID == input.DatasetVersionID {
-				dataset = d
-				break
-			}
-		}
-		selected := domain.DatasetSelection{
-			ID: dataset.ID, Name: dataset.Manifest.SuiteID, Revision: dataset.Manifest.Revision,
-			Role: dataset.Role, ManifestSHA256: dataset.ManifestSHA256, ParentID: dataset.ParentID,
-		}
-		for _, caseID := range input.CaseIDs {
-			if member, ok := dataset.Members[caseID]; ok {
-				selected.Members = append(selected.Members, member)
-			}
-			for _, item := range dataset.Manifest.Tasks {
-				if item.ID != caseID {
-					continue
-				}
-				for _, e := range data.evaluators {
-					if e.Name+"@"+e.Revision == item.VerifierRevision {
-						evaluators.Evaluators = append(evaluators.Evaluators, domain.PlannedEvaluator{CaseID: caseID, ID: e.ID, Revision: e.Name + "@" + e.Revision, CodeSHA256: e.CodeSHA256})
-						byCase[caseID] = e.ID
-					}
-				}
-			}
-		}
-		plan, err := domain.CanonicalJSON(ExperimentPlan{ExperimentInput: input, Dataset: &selected, RepeatPolicy: repeatPolicy(input.RepeatCount)})
-		if err != nil {
-			return ExperimentCreated{}, err
-		}
-		evaluation, _ := domain.CanonicalJSON(evaluators)
-		e := domain.Experiment{ID: uuid.NewString(), Name: input.Name, Purpose: input.Purpose, AcceptanceManifestSHA256: input.AcceptanceManifestSHA256, DatasetVersionID: input.DatasetVersionID, ProfileIDs: input.ProfileIDs, EvaluationProtocol: evaluation, SourceKind: sourceKind, Plan: plan}
-		if err = st.InsertExperiment(ctx, e); err != nil {
-			return ExperimentCreated{}, err
-		}
-		for repeat := 1; repeat <= input.RepeatCount; repeat++ {
-			for _, caseID := range input.CaseIDs {
-				for offset := range input.ProfileIDs {
-					profileID := input.ProfileIDs[(repeat-1+offset)%len(input.ProfileIDs)]
-					task, err := st.CreateTaskV2(ctx, input.DatasetVersionID, caseID, profileID)
-					if err != nil {
-						return ExperimentCreated{}, err
-					}
-					if err = st.InsertSample(ctx, e.ID, task, repeat); err != nil {
-						return ExperimentCreated{}, err
-					}
-					if _, err = s.enqueueV2(ctx, tx, task, byCase[caseID]); err != nil {
-						return ExperimentCreated{}, err
-					}
-				}
-			}
-		}
-		if err = st.SealExperiment(ctx, e.ID); err != nil {
-			return ExperimentCreated{}, err
-		}
-		total, _ := input.plannedSamples()
-		return ExperimentCreated{ExperimentID: e.ID, URL: "/api/v2/experiments/" + e.ID, SourceKind: e.SourceKind, Purpose: e.Purpose, Total: total}, nil
+		return s.insertExperiment(ctx, tx, st, input, data, sourceKind)
 	})
+}
+
+func (s *Service) insertExperiment(ctx context.Context, tx pgx.Tx, st *store.Store, input ExperimentInput, data catalogState, sourceKind string) (ExperimentCreated, error) {
+	evaluators := EvaluationPlan{Protocol: experimentProtocol(input), SchemaVersion: domain.ProtocolV2, Evaluators: []domain.PlannedEvaluator{}}
+	byCase := map[string]string{}
+	var dataset domain.DatasetV2
+	for _, d := range data.datasets {
+		if d.ID == input.DatasetVersionID {
+			dataset = d
+			break
+		}
+	}
+	selected := domain.DatasetSelection{
+		ID: dataset.ID, Name: dataset.Manifest.SuiteID, Revision: dataset.Manifest.Revision,
+		Role: dataset.Role, ManifestSHA256: dataset.ManifestSHA256, ParentID: dataset.ParentID,
+	}
+	for _, caseID := range input.CaseIDs {
+		if member, ok := dataset.Members[caseID]; ok {
+			selected.Members = append(selected.Members, member)
+		}
+		for _, item := range dataset.Manifest.Tasks {
+			if item.ID != caseID {
+				continue
+			}
+			for _, e := range data.evaluators {
+				if e.Name+"@"+e.Revision == item.VerifierRevision {
+					evaluators.Evaluators = append(evaluators.Evaluators, domain.PlannedEvaluator{CaseID: caseID, ID: e.ID, Revision: e.Name + "@" + e.Revision, CodeSHA256: e.CodeSHA256})
+					byCase[caseID] = e.ID
+				}
+			}
+		}
+	}
+	plan, err := domain.CanonicalJSON(ExperimentPlan{ExperimentInput: input, Dataset: &selected, RepeatPolicy: repeatPolicy(input.RepeatCount)})
+	if err != nil {
+		return ExperimentCreated{}, err
+	}
+	evaluation, _ := domain.CanonicalJSON(evaluators)
+	e := domain.Experiment{ID: uuid.NewString(), Name: input.Name, Purpose: input.Purpose, AcceptanceManifestSHA256: input.AcceptanceManifestSHA256, DatasetVersionID: input.DatasetVersionID, ProfileIDs: input.ProfileIDs, EvaluationProtocol: evaluation, SourceKind: sourceKind, Plan: plan}
+	if err = st.InsertExperiment(ctx, e); err != nil {
+		return ExperimentCreated{}, err
+	}
+	for repeat := 1; repeat <= input.RepeatCount; repeat++ {
+		for _, caseID := range input.CaseIDs {
+			for offset := range input.ProfileIDs {
+				profileID := input.ProfileIDs[(repeat-1+offset)%len(input.ProfileIDs)]
+				task, err := st.CreateTaskV2(ctx, input.DatasetVersionID, caseID, profileID)
+				if err != nil {
+					return ExperimentCreated{}, err
+				}
+				if err = st.InsertSample(ctx, e.ID, task, repeat); err != nil {
+					return ExperimentCreated{}, err
+				}
+				if _, err = s.enqueueV2(ctx, tx, task, byCase[caseID]); err != nil {
+					return ExperimentCreated{}, err
+				}
+			}
+		}
+	}
+	if err = st.SealExperiment(ctx, e.ID); err != nil {
+		return ExperimentCreated{}, err
+	}
+	total, _ := input.plannedSamples()
+	return ExperimentCreated{ExperimentID: e.ID, URL: "/api/v2/experiments/" + e.ID, SourceKind: e.SourceKind, Purpose: e.Purpose, Total: total}, nil
 }
 func (s *Service) enqueueV2(ctx context.Context, tx pgx.Tx, t domain.Task, evaluatorID string) (SampleCreated, error) {
 	parsed, err := domain.ParseSnapshot(t.InputSnapshot)
@@ -287,6 +294,9 @@ func (s *Service) RetrySample(ctx context.Context, id, key string) (SampleCreate
 		e, err := st.SampleExperiment(ctx, id)
 		if err != nil {
 			return SampleCreated{}, err
+		}
+		if domain.OneOf(e.Purpose, "candidate_verification", "candidate_live_smoke") {
+			return SampleCreated{}, problem(409, "verification_is_single_use", "请从候选创建新的验证修订。")
 		}
 		task, err := st.Task(ctx, id)
 		if err != nil {

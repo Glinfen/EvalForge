@@ -34,7 +34,7 @@ func (s *Service) refreshMemberHealth(ctx context.Context, st *store.Store, data
 			if d.Role == domain.RegressionRole {
 				continue // The preflight follows each member's physical task dataset.
 			}
-			legacy := slices.Contains(prep.Evidence.DatasetManifestSHA256s, d.ManifestSHA256)
+			legacy := p.Config.CandidateCLI == nil && slices.Contains(prep.Evidence.DatasetManifestSHA256s, d.ManifestSHA256)
 			for _, c := range d.Manifest.Tasks {
 				k := store.MemberKey{d.ID, p.ID, c.ID}
 				layers, confirmed := bindings[k]

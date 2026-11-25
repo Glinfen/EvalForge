@@ -43,6 +43,10 @@ func nativeOptionsValid(raw json.RawMessage) bool {
 // Adapter identity is part of the profile snapshot. Credentials and image
 // readiness are checked separately; registration never authorizes a model call.
 func RegisteredAgent(c ProfileConfigV2) bool {
+	if b := c.CandidateCLI; b != nil {
+		m, err := b.Manifest()
+		return err == nil && c.HarborAgent == nil && c.AgentKind == m.Name && c.Versions == (Versions{"0.25.0", m.Version, CandidateBridge}) && c.Metering != nil
+	}
 	if b := c.HarborAgent; b != nil {
 		return c.Versions.Harbor == "0.25.0" && c.Versions.Adapter == "harbor-installed-1" && c.AgentKind == b.Name &&
 			CatalogName.MatchString(b.Name) && !OneOf(b.Name, "codex", "patchloop", "fake", "nop", "oracle") &&
@@ -66,6 +70,9 @@ func RegisteredAgent(c ProfileConfigV2) bool {
 // An explicit mode is part of the immutable profile. Historical interactive
 // adapters remain readable for grading, but cannot launch a new model run.
 func EvaluationModeConfigured(c ProfileConfigV2) bool {
+	if c.CandidateCLI != nil {
+		return RegisteredAgent(c) && c.PermissionMode == CandidateMode
+	}
 	if c.HarborAgent != nil {
 		return RegisteredAgent(c) && c.PermissionMode == "harbor_unattended_v1"
 	}

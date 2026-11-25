@@ -46,6 +46,10 @@ func NewWorkerClient(pool *pgxpool.Pool, executor Executor, concurrency int, dep
 	}
 	c.Queues = map[string]river.QueueConfig{name: {MaxWorkers: concurrency}}
 	c.Workers = river.NewWorkers()
+	if a, ok := executor.(Analyst); ok {
+		c.Queues[name+"-analysis"] = river.QueueConfig{MaxWorkers: 1}
+		river.AddWorker(c.Workers, &analysisWorker{analyst: a})
+	}
 	river.AddWorker(c.Workers, &ExecuteAttemptWorker{Executor: executor})
 	if p, ok := executor.(ResourcePreparer); ok {
 		river.AddWorker(c.Workers, &preparationWorker{preparer: p})

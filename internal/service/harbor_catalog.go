@@ -61,12 +61,13 @@ type HarborResource struct {
 	Size             *int64            `json:"known_bytes"`
 }
 type harborAgent struct {
-	ID      string                     `json:"id"`
-	Name    string                     `json:"name"`
-	Version string                     `json:"version"`
-	Harbor  string                     `json:"harbor"`
-	Mode    bool                       `json:"mode"`
-	Binding *domain.NativeAgentBinding `json:"binding,omitempty"`
+	ID           string                     `json:"id"`
+	Name         string                     `json:"name"`
+	Version      string                     `json:"version"`
+	Harbor       string                     `json:"harbor"`
+	Mode         bool                       `json:"mode"`
+	Binding      *domain.NativeAgentBinding `json:"binding,omitempty"`
+	CandidateSHA string                     `json:"candidate_sha256,omitempty"`
 }
 type harborMetadata struct {
 	Tasks    map[string]json.RawMessage `json:"tasks"`
@@ -297,7 +298,18 @@ func (s *Service) PreviewHarbor(ctx context.Context, sel HarborSelection) (Harbo
 				return HarborPreview{}, problem(422, "native_adapter_unverified", "当前部署的 Harbor 工厂未确认该适配器及版本")
 			}
 		}
-		selected = append(selected, harborAgent{id, p.Config.AgentKind, p.Config.Versions.Agent, p.Config.Versions.Harbor, p.Enabled && (p.SourceKind == "fake" || domain.EvaluationModeConfigured(p.Config)), p.Config.HarborAgent})
+		candidateSHA := ""
+		if b := p.Config.CandidateCLI; b != nil {
+			ok, e := st.PublishedCandidate(ctx, s.deployment(), p.ID, p.ConfigSHA256)
+			if e != nil {
+				return HarborPreview{}, e
+			}
+			if !ok {
+				return HarborPreview{}, problem(422, "candidate_unpublished", "当前部署还没有发布该候选。")
+			}
+			candidateSHA = b.SHA
+		}
+		selected = append(selected, harborAgent{id, p.Config.AgentKind, p.Config.Versions.Agent, p.Config.Versions.Harbor, p.Enabled && (p.SourceKind == "fake" || domain.EvaluationModeConfigured(p.Config)), p.Config.HarborAgent, candidateSHA})
 	}
 	meta, err := s.resolveHarbor(ctx, sel)
 	if err != nil {

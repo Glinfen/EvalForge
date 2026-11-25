@@ -478,6 +478,7 @@ def preview(root, req):
                 a["name"],
                 a["version"],
                 a.get("binding"),
+                *([a["candidate_sha256"]] if a.get("candidate_sha256") else []),
             ]
             layer_key = digest(material)
             cached = bool(
@@ -503,6 +504,9 @@ def preview(root, req):
                     )
                     == install_key
                 )
+            if a.get("candidate_sha256"):
+                # Guest package arrives with the frozen profile at trial setup.
+                cached = bool(image)
             legacy = a["name"] in {"codex", "patchloop"} and not a.get("binding")
             missing_legacy = (
                 legacy

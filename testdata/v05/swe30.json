@@ -1,0 +1,200 @@
+{
+  "source_experiment": "1506a45f-8d67-4900-8a86-7beae386ed73",
+  "source_export_sha256": "a5725bb321b0e5b2ac99e48d1f72e0ca7caabc9296c4d1cd07a79fc2bb8f3bd4",
+  "source_cutoff": "2026-11-18T12:00:35.358829Z",
+  "cases": [
+    {
+      "case_id": "ArcadeData__arcadedb-4281",
+      "codex": 0,
+      "patchloop": 1
+    },
+    {
+      "case_id": "Gentleman-Programming__gentle-ai-595",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "HKUDS__nanobot-4048",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "Martian-Engineering__lossless-claw-814",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "agno-agi__agno-8148",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "apache__dubbo-go-3357",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "apache__pulsar-25865",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "astral-sh__ruff-25567",
+      "codex": 1,
+      "patchloop": 0
+    },
+    {
+      "case_id": "better-auth__better-auth-9756",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "cloudflare__vinext-1837",
+      "codex": 1,
+      "patchloop": 0
+    },
+    {
+      "case_id": "docker__docker-agent-2992",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "fallow-rs__fallow-913",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "floci-io__floci-1032",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "gleam-lang__gleam-5797",
+      "codex": 1,
+      "patchloop": 0
+    },
+    {
+      "case_id": "harbor-framework__harbor-1764",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "helidon-io__helidon-11979",
+      "codex": 0,
+      "patchloop": 1
+    },
+    {
+      "case_id": "intellectronica__ruler-556",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "kestra-io__kestra-16067",
+      "codex": 0,
+      "patchloop": 1
+    },
+    {
+      "case_id": "kubernetes-sigs__kueue-11559",
+      "codex": 0,
+      "patchloop": null
+    },
+    {
+      "case_id": "microsoft__apm-1553",
+      "codex": 0,
+      "patchloop": 1
+    },
+    {
+      "case_id": "mui__base-ui-4903",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "mvanhorn__cli-printing-press-2002",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "nearai__ironclaw-3694",
+      "codex": 1,
+      "patchloop": null
+    },
+    {
+      "case_id": "open-jarvis__OpenJarvis-465",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "openrewrite__rewrite-7784",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "react-hook-form__react-hook-form-13464",
+      "codex": 0,
+      "patchloop": 0
+    },
+    {
+      "case_id": "rust-lang__rust-analyzer-22397",
+      "codex": 1,
+      "patchloop": 0
+    },
+    {
+      "case_id": "verl-project__verl-6506",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "withcoral__coral-1186",
+      "codex": 1,
+      "patchloop": 1
+    },
+    {
+      "case_id": "woodpecker-ci__woodpecker-6623",
+      "codex": 1,
+      "patchloop": 1
+    }
+  ],
+  "expected": {
+    "codex": {
+      "pass": 14,
+      "valid": 30,
+      "planned": 30
+    },
+    "patchloop": {
+      "pass": 13,
+      "valid": 28,
+      "planned": 30
+    },
+    "shared": {
+      "valid": 28,
+      "codex": 13,
+      "patchloop": 13
+    }
+  },
+  "reviewed_failures": [
+    {
+      "case_id": "kubernetes-sigs__kueue-11559",
+      "attempt_id": "b0476591-d2b1-4407-9270-d7cee04f06a8",
+      "stage": "preparing",
+      "harbor_exception": "DockerError",
+      "platform_issue": "docker_response_unconfirmed",
+      "tool_container_setup_error": true,
+      "docker_timeout_seconds": 25,
+      "initial_grade_sha256": "6138c6c409107ee0a776fbe6f9705b76932e5384ede6c8793469d7aa85e6fe25",
+      "observed": "docker create timed out; outcome unknown; verifier did not start",
+      "unknown": "host-side cause of delay"
+    },
+    {
+      "case_id": "nearai__ironclaw-3694",
+      "attempt_id": "a6baa2d6-f8bc-48fe-bf07-ec67f73fcd4f",
+      "stage": "cleanup",
+      "harbor_exception": "DockerError",
+      "platform_issue": "native_command_cleanup_unconfirmed",
+      "exit_category": "timeout",
+      "exit_code": -9,
+      "initial_grade_sha256": "cb2e464a565ddcebf1dbda7aa696f1631dc9d1c2f12ed5cdaeaa026342fff1f8",
+      "observed": "agent timed out; native command cleanup was not confirmed; verifier did not start",
+      "unknown": "host-side origin of cleanup delay"
+    }
+  ]
+}

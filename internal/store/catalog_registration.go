@@ -62,6 +62,20 @@ func (s *Store) ImportCatalog(ctx context.Context, c domain.CatalogRegistration)
 		}
 	}
 	for _, entry := range c.Profiles {
+		if b := entry.Config.CandidateCLI; b != nil {
+			raw, e := domain.CanonicalJSON(entry.Config)
+			if e != nil {
+				return result, e
+			}
+			var ok bool
+			e = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM adapter_candidates WHERE state IN ('verified','published') AND verification_kind=$1 AND proof_sha=$2 AND config_sha=$3 AND profile_config=$4::jsonb AND source_sha=$5 AND candidate_sha=$6 AND proof->>'manifest_sha256'=ANY($7::text[]))`, entry.Preparation.Evidence.Source, entry.Preparation.Evidence.ProofSHA256, domain.SHA256(raw), raw, b.SourceSHA, b.SHA, entry.Preparation.Evidence.DatasetManifestSHA256s).Scan(&ok)
+			if e != nil {
+				return result, e
+			}
+			if !ok || len(entry.Preparation.Evidence.DatasetManifestSHA256s) != 1 {
+				return result, errors.New("candidate registration requires server-bound verification evidence")
+			}
+		}
 		for _, hash := range entry.Preparation.Evidence.DatasetManifestSHA256s {
 			if !validDatasets[hash] {
 				return result, errors.New("preparation references unavailable dataset or verifier")

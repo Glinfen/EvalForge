@@ -276,6 +276,14 @@ def test_native_cli_cache_fingerprints_and_selected_toolchain(tmp_path, monkeypa
     raw_key = catalog.image_binding_key(sha, first["platform"], "tools-id", [])
     (images / (raw_key + ".json")).write_text(json.dumps({"image": "raw"}))
     assert catalog.preview(tmp_path, context)["items"][1]["resolved"] == "raw"
+    candidate = {"id": "profile", "name": "fixture-cli", "version": "1.0.0",
+                 "harbor": "0.25.0", "mode": True, "candidate_sha256": "a" * 64}
+    items = catalog.preview(tmp_path, {**context, "agents": [candidate]})["items"]
+    assert items[-1]["kind"] == "agent" and items[-1]["state"] == "cached"
+    assert items[-1]["resolved"] == "raw"
+    changed = {**candidate, "candidate_sha256": "b" * 64}
+    revised = catalog.preview(tmp_path, {**context, "agents": [changed]})["items"]
+    assert revised[1]["key"] == items[1]["key"] and revised[-1]["key"] != items[-1]["key"]
     legacy = {
         "id": "profile",
         "name": "codex",

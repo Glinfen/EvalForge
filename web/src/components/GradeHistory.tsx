@@ -40,6 +40,17 @@ export default function GradeHistory({
         : false,
   });
   const gradeID = search.get("grade") || attempt.initial_grade_id;
+  const scoreID = search.get("score") || "";
+  const cited = useQuery({
+    queryKey: ["attempt-score", attempt.id, scoreID],
+    enabled: !!scoreID,
+    queryFn: () =>
+      result(
+        api.GET("/api/v2/attempts/{id}/scores/{score_id}", {
+          params: { path: { id: attempt.id, score_id: scoreID } },
+        }),
+      ),
+  });
   const grade = useQuery({
     queryKey: ["grade", gradeID, scores.at(-1)],
     queryFn: () =>
@@ -167,6 +178,24 @@ export default function GradeHistory({
               (e) => e.id === grade.data?.evaluator_revision_id,
             )?.revision || "版本详情见技术信息"}
           </p>
+          {scoreID && (
+            <>
+              <Failure error={cited.error} />
+              {cited.data && cited.data.grade_run_id === gradeID && (
+                <Alert
+                  type="info"
+                  message="报告引用的评分"
+                  description={
+                    <>
+                      {cited.data.metric_key} · {cited.data.status} ·{" "}
+                      {String(cited.data.value ?? cited.data.reason_code)}{" "}
+                      <Technical data={cited.data} />
+                    </>
+                  }
+                />
+              )}
+            </>
+          )}
           <Table
             rowKey="score_id"
             pagination={false}

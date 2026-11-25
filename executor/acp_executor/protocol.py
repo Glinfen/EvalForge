@@ -210,7 +210,106 @@ class NativeAgentBinding(StrictModel):
     options: dict[str, Any]
 
 
+class CandidateBinding(StrictModel):
+    source_sha256: str
+    candidate_sha256: str
+    files: dict[str, str]
+
+    def manifest(self):
+        def safe(p):
+            return len(p) <= 240 and all(
+                re.fullmatch(r"[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]{0,90}", s)
+                for s in p.split("/")
+            )
+
+        _require(
+            _hash(self.source_sha256) and 0 < len(self.files) <= 64,
+            "invalid candidate package",
+        )
+        h = hashlib.sha256()
+        size = 0
+        for name, text in sorted(self.files.items()):
+            size += len(text.encode())
+            _require(
+                safe(name)
+                and (name == "adapter.json" or name.startswith(("guest/", "source/")))
+                and size <= 128 * 1024
+                and "\x00" not in text,
+                "invalid candidate file",
+            )
+            h.update(
+                name.encode()
+                + b"\x00"
+                + hashlib.sha256(text.encode()).hexdigest().encode()
+                + b"\n"
+            )
+        _require(
+            h.hexdigest() == self.candidate_sha256,
+            "candidate package fingerprint mismatch",
+        )
+        m = json.loads(self.files["adapter.json"], object_pairs_hook=_pairs)
+        _require(
+            set(m)
+            == set(
+                "schema name version version_argv argv unattended_arg wire endpoint_env token_env model_env effort_env source_files trace".split()
+            )
+            and m["schema"] == "acp.cli/1"
+            and re.fullmatch("[a-z][a-z0-9-]{0,48}", m["name"])
+            and m["name"] not in {"codex", "patchloop", "fake", "oracle", "nop"}
+            and m["wire"] in {"chat", "responses"}
+            and 1 <= len(m["version_argv"]) <= 24
+            and 2 <= len(m["argv"]) <= 48
+            and m["version_argv"][0] == m["argv"][0]
+            and bool(m["unattended_arg"])
+            and not any(v in m["unattended_arg"] for v in "{}")
+            and m["unattended_arg"] in m["argv"][1:]
+            and "{instruction_file}" in m["argv"]
+            and m["trace"] in {"", "trajectory.json"},
+            "invalid unattended CLI manifest",
+        )
+        names = [m[k] for k in ("endpoint_env", "token_env", "model_env", "effort_env")]
+        _require(
+            len(set(names)) == 4
+            and all(
+                re.fullmatch("[A-Z][A-Z0-9_]{1,63}", n)
+                and n
+                not in {
+                    "PATH",
+                    "HOME",
+                    "LD_PRELOAD",
+                    "LD_LIBRARY_PATH",
+                    "PYTHONPATH",
+                    "BASH_ENV",
+                    "ENV",
+                    "ACP_TRACE_DIR",
+                }
+                for n in names
+            ),
+            "invalid candidate env",
+        )
+        _require(
+            set(m["source_files"])
+            == {p[7:] for p in self.files if p.startswith("source/")},
+            "candidate source mismatch",
+        )
+        for a in m["argv"] + m["version_argv"]:
+            _require(
+                isinstance(a, str)
+                and 0 < len(a) <= 512
+                and not any(c in a for c in "\r\n\x00")
+                and (
+                    not ("{" in a or "}" in a)
+                    or a == "{instruction_file}"
+                    or a.startswith("{package}/")
+                    and a[len("{package}/") :] in self.files
+                ),
+                "invalid candidate argv",
+            )
+        return m
+
+
 class Profile(StrictModel):
+    candidate_cli: CandidateBinding | None = None
     harbor_agent: NativeAgentBinding | None = None
     metering: Metering | None = None
     schema_version: Literal["2.0"]
@@ -221,7 +320,7 @@ class Profile(StrictModel):
     model_parameters: ModelParameters
     provider: str
     credential_ref: str
-    permission_mode: Literal["autonomous", "codex_exec", "sandboxed_benchmark_v1","harbor_unattended_v1"]
+    permission_mode: Literal["autonomous", "codex_exec", "sandboxed_benchmark_v1","harbor_unattended_v1","candidate_unattended_v1"]
     network: bool
     capabilities: Capabilities
     budget: Budget
@@ -251,7 +350,10 @@ class Snapshot(StrictModel):
     def validate_snapshot(self):
         _require(_id(self.dataset_version_id) and _id(self.profile_id) and _hash(self.manifest_sha256) and _hash(self.source_sha256), "invalid snapshot identity")
         c = self.config
-        if c.harbor_agent is not None:
+        if c.candidate_cli is not None:
+            m = c.candidate_cli.manifest()
+            _require(self.source_kind=="real" and c.harbor_agent is None and c.metering is not None and c.permission_mode=="candidate_unattended_v1" and c.agent_kind==m["name"] and c.versions.agent==m["version"] and c.versions.adapter=="harbor-candidate-cli-1" and c.versions.harbor=="0.25.0", "unregistered candidate")
+        elif c.harbor_agent is not None:
             b = c.harbor_agent
             _require(self.source_kind=="real" and c.agent_kind==b.name and c.versions.adapter=="harbor-installed-1"
                      and bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]*", b.name)) and _hash(b.adapter_sha256)
@@ -316,6 +418,8 @@ class Run(StrictModel):
         wire = self.model_dump()
         if self.snapshot.config.metering is None:
             wire["snapshot"]["config"].pop("metering")
+        if self.snapshot.config.candidate_cli is None:
+            wire["snapshot"]["config"].pop("candidate_cli")
         if self.snapshot.config.harbor_agent is None:
             wire["snapshot"]["config"].pop("harbor_agent")
         if self.grading is None:

@@ -15,7 +15,7 @@ import (
 )
 
 // Explicit opt-in fixture: real HTTP, real PostgreSQL and River, fake execution.
-// It never reads application credentials or starts a model/container runner.
+// ACP_TEST_ASSISTANT_PYTHON enables the actual SDK against a loopback scripted provider.
 func TestBrowserFixture(t *testing.T) {
 	ready := os.Getenv("ACP_BROWSER_READY")
 	if ready == "" {
@@ -25,6 +25,9 @@ func TestBrowserFixture(t *testing.T) {
 	browserContext, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	e.ctx = browserContext
+	if python := os.Getenv("ACP_TEST_ASSISTANT_PYTHON"); python != "" {
+		enableBrowserAnalysis(t, e, python)
+	}
 	e.start(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

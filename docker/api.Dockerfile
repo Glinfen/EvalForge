@@ -18,10 +18,11 @@ COPY migrations migrations
 COPY datasets datasets
 RUN go build -trimpath -o /out/api ./cmd/api && go build -trimpath -o /out/migrate ./cmd/migrate && go build -trimpath -o /out/seed ./cmd/seed && go build -trimpath -o /out/healthcheck ./cmd/healthcheck
 RUN go build -trimpath -o /out/meter ./cmd/meter && go build -trimpath -o /out/reconcile-usage ./cmd/reconcile-usage
-RUN mkdir -p /var/lib/acp-meter
+RUN mkdir -p /var/lib/acp-meter /var/lib/acp-assistant-meter
 
 FROM scratch
 COPY --from=build --chown=10001:10001 /var/lib/acp-meter /var/lib/acp-meter
+COPY --from=build --chown=10001:10001 /var/lib/acp-assistant-meter /var/lib/acp-assistant-meter
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/ /usr/local/bin/
 COPY --from=web /web/dist /opt/acp/web

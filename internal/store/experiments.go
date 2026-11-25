@@ -68,7 +68,7 @@ func (s *Store) ExperimentProgress(ctx context.Context, id string) (ExperimentPr
 }
 func (s *Store) ExperimentPage(ctx context.Context, state string, limit int, before *time.Time, id string) ([]domain.Experiment, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+experimentColumns+` FROM experiments e CROSS JOIN LATERAL (`+experimentProgressSQL+`) p
- WHERE e.sealed AND ($1='' OR $1=CASE WHEN p.active>0 THEN 'running' WHEN p.total>0 AND p.cancelled=p.total THEN 'cancelled' ELSE 'completed' END)
+ WHERE e.sealed AND e.purpose NOT IN ('candidate_verification','candidate_live_smoke') AND ($1='' OR $1=CASE WHEN p.active>0 THEN 'running' WHEN p.total>0 AND p.cancelled=p.total THEN 'cancelled' ELSE 'completed' END)
  AND ($2::timestamptz IS NULL OR (e.created_at,e.id)<($2,$3::uuid)) ORDER BY e.created_at DESC,e.id DESC LIMIT $4`, state, before, id, limit)
 	if err != nil {
 		return nil, err

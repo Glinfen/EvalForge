@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { costText } from "../components/UsagePanel";
+import AnalysisPanel from "../components/AnalysisPanel";
 import {
   Alert,
   Button,
@@ -76,9 +77,20 @@ export default function ExperimentDetail() {
         }),
       ),
     getNextPageParam: (page) => page.next_cursor || undefined,
-    enabled: tab === "compare",
+    enabled: !!id,
   });
   const fixedReports = history.data?.pages.flatMap((p) => p.items || []) || [];
+  const analysisID = assessment || fixedReports[0]?.id || "";
+  const analysisSource = useQuery({
+    queryKey: ["analysis-sealed-report", id, analysisID],
+    queryFn: () =>
+      result(
+        api.GET("/api/v2/assessments/{id}", {
+          params: { path: { id: analysisID } },
+        }),
+      ),
+    enabled: !!analysisID && analysisID !== assessment,
+  });
   const report = useQuery({
     queryKey: ["report", id, assessment],
     queryFn: () =>
@@ -218,12 +230,15 @@ export default function ExperimentDetail() {
                 <Card key={id} title={profile(id)}>
                   <Statistic
                     title="通过 / 计划样本"
-                    value={s.planned_pass_rate.reason === "not_applicable"
-                      ? "不适用"
-                      : `${s.planned_pass_rate.numerator} / ${s.planned_pass_rate.denominator}`}
+                    value={
+                      s.planned_pass_rate.reason === "not_applicable"
+                        ? "不适用"
+                        : `${s.planned_pass_rate.numerator} / ${s.planned_pass_rate.denominator}`
+                    }
                   />
                   <p>
-                    有效评分 {s.grading_coverage.reason === "not_applicable"
+                    有效评分{" "}
+                    {s.grading_coverage.reason === "not_applicable"
                       ? "不适用"
                       : `${s.grading_coverage.numerator} / ${s.grading_coverage.denominator}`}
                   </p>
@@ -232,8 +247,8 @@ export default function ExperimentDetail() {
                     {s.planned_pass_rate.reason === "not_applicable"
                       ? "不适用"
                       : s.planned_pass_rate.value == null
-                      ? "待确定"
-                      : `${(s.planned_pass_rate.value * 100).toFixed(1)}%`}
+                        ? "待确定"
+                        : `${(s.planned_pass_rate.value * 100).toFixed(1)}%`}
                   </p>
                   <Space wrap>
                     {Object.entries(s.buckets || {}).map(([b, n]) => (
@@ -253,6 +268,41 @@ export default function ExperimentDetail() {
                 </Card>
               ))}
           </div>
+          <AnalysisPanel
+            key={id}
+            assessment={analysisID}
+            cutoff={
+              analysisID
+                ? (assessment ? r : analysisSource.data)?.manifest.cutoff
+                : undefined
+            }
+            preview={!!r && !history.isLoading}
+            missing={Object.entries(r?.summaries || {})
+              .map(
+                ([p, s]) =>
+                  `${profile(p)} · 计划 ${s.n_planned}，有分 ${s.n_valid}，待完成 ${s.buckets?.pending || 0}`,
+              )
+              .join(" / ")}
+            samples={(
+              (analysisID && !assessment ? analysisSource.data : r)?.manifest
+                .items || []
+            ).map((s) => ({
+              value: s.sample_id,
+              label: s.case_id + " · " + profile(s.profile_id),
+            }))}
+            seal={async () => {
+              const v = await save.mutateAsync(
+                !!(
+                  r?.operation_in_progress ||
+                  selectedPending ||
+                  e.state === "running"
+                ),
+              );
+              setSearch({ assessment: v.id });
+              void history.refetch();
+              return v.id;
+            }}
+          />
           <Tabs
             activeKey={tab}
             onChange={setTab}
@@ -552,18 +602,28 @@ export default function ExperimentDetail() {
                         {Object.entries(r.summaries || {}).map(([p, s]) => (
                           <Card title={profile(p)} key={p}>
                             {s.repeats && <RepeatResults summary={s.repeats} />}
-                            <PerformancePanel summary={s} items={(r.manifest.items??[]).filter(i=>i.profile_id===p)} cutoff={r.manifest.cutoff} native={r.manifest.harbor_metrics?.[p]}/>
+                            <PerformancePanel
+                              summary={s}
+                              items={(r.manifest.items ?? []).filter(
+                                (i) => i.profile_id === p,
+                              )}
+                              cutoff={r.manifest.cutoff}
+                              native={r.manifest.harbor_metrics?.[p]}
+                            />
                             <p>
                               {s.repeats ? "所选尝试判分覆盖率" : "判分覆盖率"}
-                              ：{s.grading_coverage.reason === "not_applicable"
+                              ：
+                              {s.grading_coverage.reason === "not_applicable"
                                 ? "不适用"
                                 : `${s.grading_coverage.numerator} / ${s.grading_coverage.denominator}；有效评分通过：${s.valid_pass_rate.numerator} / ${s.valid_pass_rate.denominator}`}
                             </p>
                             <p>
-                              所选执行费用　{costText(s.selected_attempt_known_cost_usd)}
+                              所选执行费用　
+                              {costText(s.selected_attempt_known_cost_usd)}
                             </p>
                             <p>
-                              实验全部执行费用　{costText(s.experiment_operation_known_cost_usd)}
+                              实验全部执行费用　
+                              {costText(s.experiment_operation_known_cost_usd)}
                               {r.operation_in_progress
                                 ? " · 截止时小计，仍有操作进行中"
                                 : ""}
@@ -709,9 +769,18 @@ function SelectedEvidence({
         <Status value={item.state} />第 {item.ordinal} 次尝试
       </p>
       <p>端到端耗时：{metric("latency.end_to_end_ms")} ms</p>
-      {item.performance?.rewards && <p>Harbor 原始奖励　<code>{JSON.stringify(item.performance.rewards)}</code></p>}
+      {item.performance?.rewards && (
+        <p>
+          Harbor 原始奖励　
+          <code>{JSON.stringify(item.performance.rewards)}</code>
+        </p>
+      )}
       <p>
-        {item.ledger_cost ? costText(item.ledger_cost) : /^\d+(\.\d+)?$/.test(metric("cost.known_usd")) ? `历史费用小计 ${metric("cost.known_usd")} USD（${metric("cost.coverage_state")}）` : `历史费用待核实（${metric("cost.known_usd")}）`}
+        {item.ledger_cost
+          ? costText(item.ledger_cost)
+          : /^\d+(\.\d+)?$/.test(metric("cost.known_usd"))
+            ? `历史费用小计 ${metric("cost.known_usd")} USD（${metric("cost.coverage_state")}）`
+            : `历史费用待核实（${metric("cost.known_usd")}）`}
       </p>
       {item.attempt_id && (
         <Link to={`/attempts/${item.attempt_id}`}>查看轨迹</Link>

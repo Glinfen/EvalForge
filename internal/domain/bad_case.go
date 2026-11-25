@@ -61,6 +61,15 @@ var badCaseTextRules = []struct {
 	{regexp.MustCompile(`(^|[^A-Za-z0-9._~%/-])/(?:[^\s"'<>]*)`), "${1}[HOST_PATH]"},
 }
 
+// PublicTextPatterns returns only the static expressions used to redact public prose.
+func PublicTextPatterns() []string {
+	patterns := make([]string, 0, len(badCaseTextRules))
+	for _, rule := range badCaseTextRules {
+		patterns = append(patterns, rule.Pattern.String())
+	}
+	return patterns
+}
+
 func RedactBadCaseText(value string, privateValues ...string) string {
 	values := append([]string{}, privateValues...)
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })

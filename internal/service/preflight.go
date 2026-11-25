@@ -20,6 +20,9 @@ type CheckIssue struct {
 	Message   string `json:"message"`
 }
 type PreflightInput struct {
+	// Only the worker can probe a pending CLI against the authenticated fixed
+	// responder. This marker is never deserialized from an API or stored plan.
+	fixedCandidateProbe      bool
 	DatasetVersionID         string   `json:"dataset_version_id" format:"uuid"`
 	ProfileIDs               []string `json:"profile_ids" minItems:"1" maxItems:"2"`
 	CaseIDs                  []string `json:"case_ids" minItems:"1" maxItems:"50"`
@@ -82,6 +85,20 @@ func (s *Service) loadCatalogFrom(ctx context.Context, st *store.Store) (catalog
 			return data, err
 		}
 	}
+	profiles := data.profiles[:0]
+	for _, p := range data.profiles {
+		if p.Config.CandidateCLI != nil {
+			ok, e := st.PublishedCandidate(ctx, s.deployment(), p.ID, p.ConfigSHA256)
+			if e != nil {
+				return data, e
+			}
+			if !ok {
+				continue
+			}
+		}
+		profiles = append(profiles, p)
+	}
+	data.profiles = profiles
 	for _, p := range data.profiles {
 		if data.preparations[p.ID], err = st.Preparation(ctx, p); err != nil {
 			return data, err
@@ -153,7 +170,7 @@ func repeatPolicy(count int) *domain.RepeatPolicy {
 	}
 }
 
-func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, ready *domain.Readiness, now time.Time, acceptance bool) ([]CheckIssue, []CheckIssue) {
+func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, ready *domain.Readiness, now time.Time, acceptance, fixedProbe bool) ([]CheckIssue, []CheckIssue) {
 	errors, warnings := []CheckIssue{}, []CheckIssue{}
 	add := func(code string) { errors = append(errors, issue(code, "profile_ids", p.ID)) }
 	if !p.Enabled {
@@ -177,18 +194,19 @@ func (s *Service) profileIssues(p domain.ProfileV2, prep *domain.Preparation, re
 		if prep.Validate(p, now) != nil {
 			add("preparation_invalid")
 		}
+		measuring := fixedProbe && prep.State == "prepared"
 		if prep.State == "disabled" {
 			add("template_disabled")
-		} else if prep.State != "verified" && !acceptance {
+		} else if prep.State != "verified" && !acceptance && !measuring {
 			add("template_unverified")
 		}
-		if !prep.Evidence.Unattended {
+		if !prep.Evidence.Unattended && !measuring {
 			add("unattended_unverified")
 		}
-		if p.SourceKind == "real" && prep.Evidence.Connectivity != "reachable" {
+		if p.SourceKind == "real" && prep.Evidence.Connectivity != "reachable" && (!measuring || prep.Evidence.Connectivity != "unknown") {
 			add("connectivity_unverified")
 		}
-		if prep.Evidence.Budgets.Time != "enforced" {
+		if prep.Evidence.Budgets.Time != "enforced" && !measuring {
 			add("budget_not_enforceable")
 		}
 		if prep.Evidence.Budgets.Cost != "enforced" {
@@ -395,18 +413,18 @@ func (s *Service) checkPreflight(in PreflightInput, data catalogState, now time.
 			add("mixed_source_kind", "profile_ids")
 		}
 		prep := data.preparations[id]
-		errs, warnings := s.profileIssues(*p, prep, data.readiness[id], now, acceptance)
+		errs, warnings := s.profileIssues(*p, prep, data.readiness[id], now, acceptance, in.fixedCandidateProbe)
 		out.Errors = append(out.Errors, errs...)
 		out.Warnings = append(out.Warnings, warnings...)
 		if prep != nil && dataset != nil {
 			hashes := prep.Evidence.DatasetManifestSHA256s
-			datasetBound := slices.Contains(hashes, dataset.ManifestSHA256)
+			datasetBound := p.Config.CandidateCLI == nil && slices.Contains(hashes, dataset.ManifestSHA256)
 			bound, healthy := datasetBound || len(in.CaseIDs) > 0, true
 			for _, caseID := range in.CaseIDs {
 				resourceDataset, legacyBound := dataset.ID, datasetBound
 				if member, ok := dataset.Members[caseID]; dataset.Role == domain.RegressionRole && ok {
 					resourceDataset = member.TaskDatasetVersionID
-					legacyBound = legacyBound || slices.Contains(hashes, member.TaskManifestSHA256)
+					legacyBound = legacyBound || p.Config.CandidateCLI == nil && slices.Contains(hashes, member.TaskManifestSHA256)
 				}
 				key := store.MemberKey{resourceDataset, id, caseID}
 				bound = bound && (legacyBound || data.members[key])

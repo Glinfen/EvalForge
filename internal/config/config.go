@@ -14,29 +14,32 @@ import (
 )
 
 type Config struct {
-	Environment              string
-	DatabaseURL              string
-	APIToken                 string
-	DataRoot                 string
-	DockerDataRoot           string
-	DeploymentID             string
-	CredentialAllowlist      string
-	RunnerImage              string
-	WorkerConcurrency        int
-	RealRunsEnabled          bool
-	ListenAddr               string
-	AcceptanceMode           bool
-	AcceptanceManifest       *domain.AcceptancePlan
-	AcceptanceManifestSHA256 string
-	MinFreeDiskBytes         uint64
-	MetricsAddr              string
-	V2SubmissionsEnabled     bool
-	ExecutionCapacity        int
-	GradeCapacity            int
-	MeterURL                 string
-	HarborImage              string
-	HarborToolsImage         string
-	HarborWorkerURL          string
+	Environment                                    string
+	DatabaseURL                                    string
+	APIToken                                       string
+	DataRoot                                       string
+	DockerDataRoot                                 string
+	DeploymentID                                   string
+	CredentialAllowlist                            string
+	RunnerImage                                    string
+	WorkerConcurrency                              int
+	RealRunsEnabled                                bool
+	ListenAddr                                     string
+	AcceptanceMode                                 bool
+	AcceptanceManifest                             *domain.AcceptancePlan
+	AcceptanceManifestSHA256                       string
+	MinFreeDiskBytes                               uint64
+	MetricsAddr                                    string
+	V2SubmissionsEnabled                           bool
+	ExecutionCapacity                              int
+	GradeCapacity                                  int
+	MeterURL                                       string
+	HarborImage                                    string
+	HarborToolsImage                               string
+	HarborWorkerURL                                string
+	AssistantImage, AssistantProfileID             string
+	AdapterSourceRoot, AdapterDataset, AdapterCase string
+	MeterProvider, MeterAccount                    string
 }
 
 var ImageID = regexp.MustCompile(`^(sha256:[0-9a-f]{64}|[^\s]+@sha256:[0-9a-f]{64})$`)
@@ -48,6 +51,22 @@ func Load(role string) (Config, error) {
 		RunnerImage: os.Getenv("ACP_RUNNER_IMAGE"), ListenAddr: env("ACP_LISTEN_ADDR", "127.0.0.1:8080")}
 	c.DeploymentID = env("ACP_DEPLOYMENT_ID", "mvp")
 	c.HarborImage = os.Getenv("ACP_HARBOR_EXECUTOR_IMAGE")
+	c.AssistantImage, c.AssistantProfileID = os.Getenv("ACP_ASSISTANT_IMAGE"), os.Getenv("ACP_ASSISTANT_PROFILE_ID")
+	c.MeterProvider, c.MeterAccount = env("ACP_METER_PROVIDER", "deepseek"), env("ACP_METER_CREDENTIAL_REF", "DEEPSEEK_API_KEY")
+	if (c.AssistantImage != "" || c.AssistantProfileID != "") && (!ImageID.MatchString(c.AssistantImage) || !domain.ValidID(c.AssistantProfileID)) {
+		return Config{}, errors.New("configure both an immutable ACP_ASSISTANT_IMAGE and a registered ACP_ASSISTANT_PROFILE_ID")
+	}
+	c.AdapterSourceRoot = os.Getenv("ACP_ADAPTER_SOURCE_ROOT")
+	if c.AdapterSourceRoot != "" && !filepath.IsAbs(c.AdapterSourceRoot) {
+		return Config{}, errors.New("ACP_ADAPTER_SOURCE_ROOT must be absolute")
+	}
+	if c.AdapterSourceRoot == "" && c.DataRoot != "" {
+		c.AdapterSourceRoot = filepath.Join(c.DataRoot, c.DeploymentID, "adapter-sources")
+	}
+	c.AdapterDataset, c.AdapterCase = os.Getenv("ACP_ADAPTER_VERIFY_DATASET_ID"), os.Getenv("ACP_ADAPTER_VERIFY_CASE_ID")
+	if (c.AdapterDataset != "" || c.AdapterCase != "") && (!domain.ValidID(c.AdapterDataset) || !domain.CatalogName.MatchString(c.AdapterCase)) {
+		return Config{}, errors.New("configure a valid adapter verification dataset and case together")
+	}
 	c.HarborToolsImage = os.Getenv("ACP_HARBOR_TOOLS_IMAGE")
 	c.HarborWorkerURL = env("ACP_HARBOR_WORKER_URL", "http://worker:8082")
 	if c.HarborToolsImage != "" && !ImageID.MatchString(c.HarborToolsImage) {

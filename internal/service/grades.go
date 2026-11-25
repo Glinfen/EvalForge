@@ -423,6 +423,14 @@ func (s *Service) Grade(ctx context.Context, id string, after string, limit int)
 	return out, nil
 }
 
+func (s *Service) AttemptScore(ctx context.Context, attempt, id string) (domain.Score, error) {
+	if !domain.ValidID(attempt) || !domain.ValidID(id) {
+		return domain.Score{}, problem(422, "invalid_id", "invalid attempt or score id")
+	}
+	score, err := store.New(s.Pool).BadCaseScore(ctx, id, attempt)
+	return score, translate(err)
+}
+
 func (s *Service) GradeEvaluators(ctx context.Context) ([]domain.EvaluatorRevision, error) {
 	out, err := store.New(s.Pool).Evaluators(ctx)
 	if err != nil {

@@ -4,7 +4,7 @@ import "context"
 
 type MemberKey = [3]string // dataset, profile, case
 func (s *Store) MemberResourceImages(ctx context.Context, deployment string) (map[MemberKey][]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT dataset_id,profile_id,case_id,images FROM harbor_member_bindings WHERE deployment=$1`, deployment)
+	rows, err := s.db.Query(ctx, `SELECT dataset_id,profile_id,case_id,images FROM available_harbor_members WHERE deployment=$1`, deployment)
 	if err != nil {
 		return nil, err
 	}

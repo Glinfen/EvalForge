@@ -35,6 +35,7 @@ type ModelParameters struct {
 	ReasoningEffort string `json:"reasoning_effort"`
 }
 type ProfileConfigV2 struct {
+	CandidateCLI    *CandidateBinding   `json:"candidate_cli,omitempty" contract:"optional"`
 	HarborAgent     *NativeAgentBinding `json:"harbor_agent,omitempty" contract:"optional"`
 	Metering        *Metering           `json:"metering,omitempty" contract:"optional"`
 	SchemaVersion   string              `json:"schema_version"`
@@ -73,6 +74,9 @@ func (v Versions) Validate() error {
 	return nil
 }
 func (c ProfileConfigV2) Validate(kind string) error {
+	if c.CandidateCLI != nil && (kind != "real" || !RegisteredAgent(c)) {
+		return fmt.Errorf("invalid candidate binding")
+	}
 	if c.HarborAgent != nil && (kind != "real" || !RegisteredAgent(c)) {
 		return fmt.Errorf("invalid native Harbor binding or options")
 	}

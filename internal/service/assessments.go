@@ -384,7 +384,16 @@ func assessmentError(err error) error {
 }
 func assessmentConditions(s domain.SnapshotV2, p evaluation.Protocol) map[string]string {
 	hash := func(v any) string { b, _ := domain.CanonicalJSON(v); return domain.SHA256(b) }
-	return map[string]string{"dataset": s.ManifestSHA256 + ":" + s.SourceSHA256, "source_kind": s.SourceKind, "budget": hash(s.Config.Budget), "permissions": hash([]any{s.Config.PermissionMode, s.Config.Network}), "environment": hash([]any{s.Config.ExecutorImage, s.Config.Versions.Harbor}), "agent": hash([]any{s.Config.AgentKind, s.Config.Versions.Agent, s.Config.Versions.Adapter, s.Config.Capabilities}), "model": hash([]any{s.Config.Provider, s.Config.Model, s.Config.ModelParameters}), "protocol": hash(p)}
+	agent := []any{s.Config.AgentKind, s.Config.Versions.Agent, s.Config.Versions.Adapter, s.Config.Capabilities}
+	if candidate := s.Config.CandidateCLI; candidate != nil {
+		agent = append(agent, candidate.SourceSHA, candidate.SHA)
+	}
+	return map[string]string{
+		"dataset": s.ManifestSHA256 + ":" + s.SourceSHA256, "source_kind": s.SourceKind,
+		"budget": hash(s.Config.Budget), "permissions": hash([]any{s.Config.PermissionMode, s.Config.Network}),
+		"environment": hash([]any{s.Config.ExecutorImage, s.Config.Versions.Harbor}), "agent": hash(agent),
+		"model": hash([]any{s.Config.Provider, s.Config.Model, s.Config.ModelParameters}), "protocol": hash(p),
+	}
 }
 func selectAssessmentMetrics(grades []store.AssessmentGrade, overrides []MetricOverride) ([]evaluation.MetricSelection, error) {
 	keys := append([]string{"task.pass"}, evaluation.RuleMetrics...)

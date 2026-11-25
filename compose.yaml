@@ -8,6 +8,13 @@ x-app-environment: &app-environment
   ACP_DEPLOYMENT_ID: ${ACP_DEPLOYMENT_ID:-mvp}
   ACP_HARBOR_EXECUTOR_IMAGE: ${ACP_HARBOR_EXECUTOR_IMAGE:-}
   ACP_HARBOR_TOOLS_IMAGE: ${ACP_HARBOR_TOOLS_IMAGE:-}
+  ACP_ASSISTANT_IMAGE: ${ACP_ASSISTANT_IMAGE:-}
+  ACP_ASSISTANT_PROFILE_ID: ${ACP_ASSISTANT_PROFILE_ID:-}
+  ACP_ADAPTER_SOURCE_ROOT: ${ACP_ADAPTER_SOURCE_ROOT:-}
+  ACP_ADAPTER_VERIFY_DATASET_ID: ${ACP_ADAPTER_VERIFY_DATASET_ID:-}
+  ACP_ADAPTER_VERIFY_CASE_ID: ${ACP_ADAPTER_VERIFY_CASE_ID:-}
+  ACP_METER_PROVIDER: ${ACP_METER_PROVIDER:-deepseek}
+  ACP_METER_CREDENTIAL_REF: ${ACP_METER_CREDENTIAL_REF:-DEEPSEEK_API_KEY}
   ACP_REAL_RUNS_ENABLED: ${ACP_REAL_RUNS_ENABLED:-false}
   ACP_METER_PUBLIC_URL: ${ACP_METER_PUBLIC_URL:-https://172.17.0.1:18081}
   ACP_V2_SUBMISSIONS_ENABLED: ${ACP_V2_SUBMISSIONS_ENABLED:-false}
@@ -104,10 +111,12 @@ services:
     env_file: ["${ACP_METER_ENV_FILE:-.env.meter}"]
     volumes:
       - meter-receipts:/var/lib/acp-meter
+      - assistant-meter:/var/lib/acp-assistant-meter
       - ${ACP_METER_TLS_DIR:-./data/meter-tls}:/run/acp-meter-tls:ro
     environment:
       ACP_DATABASE_URL: ${ACP_DATABASE_URL}
       ACP_DEPLOYMENT_ID: ${ACP_DEPLOYMENT_ID:-mvp}
+      ACP_ASSISTANT_SOCKET: /var/lib/acp-assistant-meter/gateway.sock
       ACP_METER_PROVIDER: ${ACP_METER_PROVIDER:-deepseek}
       ACP_METER_RECEIPT_ROOT: /var/lib/acp-meter
       ACP_METER_CREDENTIAL_REF: ${ACP_METER_CREDENTIAL_REF:-DEEPSEEK_API_KEY}
@@ -165,6 +174,14 @@ services:
     entrypoint: [python, -c, "print('Build-only image: Worker launches attempt containers')"]
     network_mode: none
 
+  assistant-image:
+    image: ${ACP_ASSISTANT_BUILD_IMAGE:-acp-analysis:v05}
+    profiles: [build]
+    build:
+      context: .
+      dockerfile: assistant/Dockerfile
+    network_mode: none
+
   executor-image:
     image: ${ACP_EXECUTOR_BUILD_IMAGE:-acp-executor:vnext}
     profiles: [build]
@@ -186,6 +203,8 @@ networks:
     labels:
       acp.stack_id: ${ACP_DEPLOYMENT_ID:-mvp}
 volumes:
+  assistant-meter:
+    name: ${ACP_DEPLOYMENT_ID:-mvp}-assistant-meter
   meter-receipts:
   pgdata:
     labels:

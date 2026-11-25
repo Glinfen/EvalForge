@@ -1,0 +1,27 @@
+{
+  "schema": "acp.cli/1",
+  "name": "fixture-cli",
+  "version": "1.0.0",
+  "version_argv": [
+    "python3",
+    "{package}/source/cli.py",
+    "--version"
+  ],
+  "argv": [
+    "python3",
+    "{package}/source/cli.py",
+    "--yes",
+    "--input",
+    "{instruction_file}"
+  ],
+  "unattended_arg": "--yes",
+  "wire": "chat",
+  "endpoint_env": "AGENT_ENDPOINT",
+  "token_env": "AGENT_TOKEN",
+  "model_env": "AGENT_MODEL",
+  "effort_env": "AGENT_EFFORT",
+  "source_files": [
+    "cli.py"
+  ],
+  "trace": ""
+}

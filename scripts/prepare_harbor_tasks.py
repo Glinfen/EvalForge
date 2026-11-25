@@ -307,10 +307,11 @@ def catalog(prepared, profiles, proof, output):
     from acp_executor.protocol import Profile, canonical_json
     proof_bytes = proof.read_bytes()
     evidence = json.loads(proof_bytes)
-    if evidence.get("real_model") is not False or evidence.get("state") != "passed":
+    server_proof = evidence.get("proof") if evidence.get("state") in {"verified", "published"} else None
+    if server_proof is None and (evidence.get("real_model") is not False or evidence.get("state") != "passed"):
         raise ValueError("successful explicit no-model preparation proof required")
     scripted = evidence.get("source") == "scripted_endpoint"
-    if not prepared and not scripted:
+    if not prepared and not scripted and not server_proof:
         raise ValueError("prepared dataset evidence or a profile-bound scripted endpoint run is required")
     datasets, evaluators = [], []
     for folder in prepared:
@@ -333,7 +334,22 @@ def catalog(prepared, profiles, proof, output):
         config = profile["config"]
         require_evaluation_mode(Profile.model_validate(config))
         native = config.get("harbor_agent")
-        if native:
+        if candidate := config.get("candidate_cli"):
+            cfg_hash = hashlib.sha256(canonical_json(config)).hexdigest()
+            if (not server_proof or server_proof.get("kind") not in {"scripted_endpoint","live_smoke"}
+                    or server_proof.get("config_sha256") != cfg_hash
+                    or server_proof.get("candidate_sha256") != candidate["candidate_sha256"]
+                    or server_proof.get("source_sha256") != candidate["source_sha256"]
+                    or server_proof.get("executor_image") != config["executor_image"]
+                    or server_proof.get("resources_stopped") is not True or server_proof.get("unattended") is not True
+                    or server_proof.get("physical_requests", 0) < 1 or not server_proof.get("rewards")
+                    or hashlib.sha256(canonical_json(server_proof)).hexdigest() != evidence.get("proof_sha256")):
+                raise ValueError("server-bound candidate verification required")
+            # ImportCatalog independently resolves this proof against the trusted
+            # candidate row. A JSON file alone cannot activate a CLI profile.
+        elif server_proof:
+            raise ValueError("candidate verification cannot register another adapter")
+        elif native:
             if (config["versions"]["harbor"] != "0.25.0" or config["versions"]["adapter"] != "harbor-installed-1"
                     or native != native_binding(config["agent_kind"], native["wire"], native["options"])):
                 raise ValueError("profile differs from installed Harbor adapter")
@@ -346,7 +362,13 @@ def catalog(prepared, profiles, proof, output):
                 "versions": config["versions"], "source": "administrator", "proof_sha256": hashlib.sha256(proof_bytes).hexdigest(),
                 "acceptance_manifest_sha256": "", "connectivity": "unknown", "unattended": False,
                 "budgets": {"time": "enforced", "tokens": "unsupported", "cost": "estimated" if config["agent_kind"] == "patchloop" else "unsupported"}}}})
-        if scripted:
+        if server_proof:
+            prep = registrations[-1]["preparation"]
+            prep["state"] = "verified"
+            prep["evidence"].update(source=server_proof["kind"],proof_sha256=evidence["proof_sha256"],
+                dataset_manifest_sha256s=[server_proof["manifest_sha256"]],unattended=True,connectivity="reachable")
+            prep["evidence"]["budgets"]["cost"] = "estimated"
+        elif scripted:
             result = evidence.get("profiles", {}).get(hashlib.sha256(canonical_json(config)).hexdigest(), {})
             if (not config.get("metering") or result.get("unattended") is not True
                     or type(result.get("metered_requests")) is not int or result["metered_requests"] < 1

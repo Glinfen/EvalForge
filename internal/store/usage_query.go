@@ -63,9 +63,12 @@ const historyOrder = ` ORDER BY (evidence ? 'known_usd') DESC,(evidence->>'obser
  imported_at DESC,fingerprint DESC LIMIT 1`
 
 func (s *Store) UsageSummary(ctx context.Context, owner domain.Owner, cut time.Time) (v UsageSummary, err error) {
+	return s.meterSummary(ctx, MeterOwner(owner), cut)
+}
+func (s *Store) meterSummary(ctx context.Context, owner MeterOwner, cut time.Time) (v UsageSummary, err error) {
 	v.Cost = evaluation.UnknownCost()
 	err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM usage_sessions s WHERE s.owner_kind=$1 AND s.owner_id=$2 AND s.created_at<=$3),
-	EXISTS(SELECT 1 FROM execution_sessions x WHERE x.owner_kind=$1 AND x.owner_id=$2 AND x.resources_stopped_at<=$3)`, owner.Kind, owner.ID, cut).Scan(&v.Metered, &v.OwnerClosed)
+	EXISTS(SELECT 1 FROM metering_owners x WHERE x.owner_kind=$1 AND x.owner_id=$2 AND x.resources_stopped_at<=$3)`, owner.Kind, owner.ID, cut).Scan(&v.Metered, &v.OwnerClosed)
 	if err != nil {
 		return
 	}
@@ -127,12 +130,13 @@ type UsageLine struct {
 type UsagePage struct {
 	HistoricalItems []HistoricalLine `json:"historical_items,omitempty"`
 	UsageSummary
-	AttemptID string         `json:"attempt_id"`
-	Cutoff    time.Time      `json:"cutoff"`
-	Provider  string         `json:"provider,omitempty"`
-	Model     string         `json:"model,omitempty"`
-	Tariff    *domain.Tariff `json:"tariff,omitempty"`
-	Items     []UsageLine    `json:"items"`
+	AttemptID   string         `json:"attempt_id,omitempty"`
+	AssistantID string         `json:"assistant_run_id,omitempty"`
+	Cutoff      time.Time      `json:"cutoff"`
+	Provider    string         `json:"provider,omitempty"`
+	Model       string         `json:"model,omitempty"`
+	Tariff      *domain.Tariff `json:"tariff,omitempty"`
+	Items       []UsageLine    `json:"items"`
 }
 
 func (s *Store) UsagePage(ctx context.Context, id string, cut time.Time, offset, limit int) (p UsagePage, err error) {
@@ -145,9 +149,18 @@ func (s *Store) UsagePage(ctx context.Context, id string, cut time.Time, offset,
 		return p, pgx.ErrNoRows
 	}
 	p.AttemptID = id
+	return s.ownerUsagePage(ctx, MeterOwner{"attempt", id}, cut, offset, limit, p)
+}
+
+func (s *Store) AssistantUsagePage(ctx context.Context, id string, cut time.Time, offset, limit int) (UsagePage, error) {
+	return s.ownerUsagePage(ctx, MeterOwner{"assistant", id}, cut, offset, limit, UsagePage{AssistantID: id})
+}
+func (s *Store) ownerUsagePage(ctx context.Context, owner MeterOwner, cut time.Time, offset, limit int, page UsagePage) (p UsagePage, err error) {
+	p = page
+	id := owner.ID
 	p.Cutoff = cut
 	p.Items = []UsageLine{}
-	p.UsageSummary, err = s.UsageSummary(ctx, domain.Owner{Kind: "attempt", ID: id}, cut)
+	p.UsageSummary, err = s.meterSummary(ctx, owner, cut)
 	if err == nil && p.History != nil && p.History.Observed > 0 {
 		err = s.db.QueryRow(ctx, `WITH h AS (SELECT evidence FROM usage_history WHERE attempt_id=$1 AND imported_at<=$2`+historyOrder+`)
 		SELECT coalesce(jsonb_agg(line ORDER BY ordinal),'[]') FROM (SELECT line,ordinal FROM h,jsonb_array_elements(h.evidence->'physical_evidence') WITH ORDINALITY e(line,ordinal) ORDER BY ordinal OFFSET $3 LIMIT $4) p`, id, cut, offset, limit).Scan(&p.HistoricalItems)
@@ -156,7 +169,7 @@ func (s *Store) UsagePage(ctx context.Context, id string, cut time.Time, offset,
 		return
 	}
 	var route domain.Metering
-	err = s.db.QueryRow(ctx, `SELECT provider,model,route FROM usage_sessions WHERE owner_kind='attempt' AND owner_id=$1`, id).Scan(&p.Provider, &p.Model, &route)
+	err = s.db.QueryRow(ctx, `SELECT provider,model,route FROM usage_sessions WHERE owner_kind=$1 AND owner_id=$2`, owner.Kind, id).Scan(&p.Provider, &p.Model, &route)
 	if err != nil {
 		return
 	}
@@ -164,7 +177,7 @@ func (s *Store) UsagePage(ctx context.Context, id string, cut time.Time, offset,
 	rows, err := s.db.Query(ctx, `SELECT r.id,r.path,r.client_request_id,r.logical_request_id,r.retry_ordinal,r.started_at,coalesce(v.revision,0),coalesce(v.state,'pending'),trim_scale(v.native_amount)::text,trim_scale(v.usd)::text,
 	(SELECT trim_scale(e.usd)::text FROM usage_revisions e WHERE e.request_id=r.id AND e.state='estimated' AND e.observed_at<=$3 ORDER BY revision DESC LIMIT 1),
 	coalesce((SELECT n.evidence FROM usage_revisions n WHERE n.request_id=r.id AND n.evidence->>'source'='native' AND n.observed_at<=$3 ORDER BY n.revision DESC LIMIT 1),v.evidence,'{"source":"intent","transport":"unknown","reason":"send_outcome_unknown","tokens":{}}'::jsonb),
-	CASE WHEN v.evidence->>'source'<>'native' THEN v.evidence END`+usageCurrent+` ORDER BY r.started_at,r.id LIMIT $4 OFFSET $5`, "attempt", id, cut, limit, offset)
+	CASE WHEN v.evidence->>'source'<>'native' THEN v.evidence END`+usageCurrent+` ORDER BY r.started_at,r.id LIMIT $4 OFFSET $5`, owner.Kind, id, cut, limit, offset)
 	if err != nil {
 		return
 	}

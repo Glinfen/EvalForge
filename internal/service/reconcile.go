@@ -171,6 +171,18 @@ func (s *Service) RunReconciler(ctx context.Context) {
 	for {
 		var err error
 		scan, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err = s.ReconcileAnalyses(scan)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("analysis recovery scan deferred")
+		}
+		scan, cancel = context.WithTimeout(ctx, 30*time.Second)
+		err = s.ReconcileAdapterCandidates(scan)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("adapter verification scan deferred", "error", err)
+		}
+		scan, cancel = context.WithTimeout(ctx, 30*time.Second)
 		err = s.ReconcilePreparations(scan)
 		cancel()
 		if err != nil && ctx.Err() == nil {
