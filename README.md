@@ -27,7 +27,3 @@ python3 scripts/demo.py flow
 接入自定义 Linux CLI 时，在 **Harbor 目录与资源** 中指定本地源码目录。助手生成适配脚本，平台试跑验证后由你确认注册。[CLI 接入指南](assistant/README.md#接入本地-cli-agent)
 
 [![CLI 接入时序。用户指定源码目录，助手根据只读快照生成适配文件，EvalForge 用 Harbor 试跑并展示差异，用户确认注册。](assets/cli-adapter.png)](assets/cli-adapter.puml)
-
-## 已知评测问题
-
-允许访问公网时，Agent 可能获取上游参考补丁。统计独立解题通过率时，需人工排除已确认受影响的样本。[SWE-rebench 案例与轨迹证据](docker/README.md#评测网络与参考答案)
