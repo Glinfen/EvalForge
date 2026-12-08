@@ -1,4 +1,4 @@
-# OpenJarvis 开发样题
+# EvalForge 的 OpenJarvis 开发样题
 
 `open-jarvis__OpenJarvis-465` 来自 SWE-rebench 2026 年 7 月题集。该题曾在旧实验中出现过，用于检查接入兼容性。目录保留上游包的七个文件。`manifest.json` 记录父题集的内容哈希、开发集分组及逐文件 SHA-256。
 

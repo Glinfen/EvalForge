@@ -96,7 +96,7 @@ def parse_cli(process: ProcessResult, result: Result) -> dict:
 def require_container():
     marker = Path("/etc/acp-runner-container")
     if os.name != "posix" or not Path("/.dockerenv").is_file() or not marker.is_file() or marker.read_text().strip() != "acp-runner-v1":
-        raise ValueError("real --sandbox local execution requires the ACP Docker runner image")
+        raise ValueError("real --sandbox local execution requires the EvalForge Docker runner image")
 
 
 def command(request: RunInput, workspace: Path) -> list[str]:

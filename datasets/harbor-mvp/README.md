@@ -1,4 +1,4 @@
-# Harbor MVP tasks
+# EvalForge 的 Harbor MVP 题集
 
 六题从已锁定的 PatchLoop `benchmarks/coding_tasks.json` 转换，原 fixture 字节、指纹、测试命令、必需修改和禁止修改文件均保留在各题 `acp-task.json`。PatchLoop 源码集合指纹为 `491edf68aa1876d25764682dd8623eced59cd76fea2b3ed4c54190abbeaeea3f`；转换器验证全部来源文件，运行时调用原有 `acp_runner.grading.grade`，没有另写一套判题逻辑。
 

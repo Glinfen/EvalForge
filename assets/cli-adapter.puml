@@ -1,0 +1,36 @@
+@startuml
+' java -jar plantuml.jar -charset UTF-8 -nometadata -tpng assets/cli-adapter.puml
+scale 2
+hide footbox
+skinparam backgroundColor #F8FAFC
+skinparam defaultFontName Microsoft YaHei
+skinparam defaultFontColor #172F4B
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam roundcorner 14
+skinparam ParticipantPadding 58
+skinparam sequence {
+  ArrowColor #48698A
+  ArrowThickness 1.5
+  ArrowFontSize 15
+  ArrowFontColor #25445F
+  LifeLineBorderColor #97AEC4
+  ParticipantBorderColor #83A1BF
+  ParticipantBackgroundColor #FFFFFF
+  ParticipantFontStyle bold
+  MessageAlign center
+}
+
+participant "工作台用户" as user
+participant "EvalForge" as platform #E9F1FF
+participant "内置助手" as assistant #E0F6F0
+participant "Harbor Trial" as harbor #E0F6F0
+
+user -> platform : 指定 CLI 源码目录
+platform -> assistant : 提供只读源码快照
+assistant --> platform : 返回适配清单和启动脚本
+platform -> harbor : 使用固定响应端点试跑一道题
+harbor --> platform : 返回原生评分与轨迹
+platform --> user : 展示文件差异和验证结果
+user -> platform : 确认注册该版本
+@enduml

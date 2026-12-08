@@ -507,8 +507,8 @@ func (s *Service) automaticRule(ctx context.Context, e runner.ExecutionV2) (*run
 	if err != nil {
 		return nil, err
 	}
-	// Frozen executor images keep their registered implementation when the
-	// control plane is upgraded. grade.py verifies the actual file SHA again.
+	// Frozen executor images keep their registered implementation across
+	// EvalForge upgrades. grade.py verifies the actual file SHA again.
 	ev, err := s.automaticEvaluator(ctx, store.New(s.Pool), e.Run.ExecutorImage)
 	if err != nil {
 		return nil, err

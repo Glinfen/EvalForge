@@ -1,4 +1,4 @@
-"""Linux deployment checks; read-only filesystem/image probes, no work submissions."""
+"""Check an EvalForge Linux deployment using read-only filesystem and image probes."""
 import argparse
 import json
 import os

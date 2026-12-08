@@ -1,1 +1,1 @@
-"""Read-only analysis of sealed Agent Control Plane experiments."""
+"""EvalForge assistant for analyzing sealed experiments and drafting CLI adapters."""

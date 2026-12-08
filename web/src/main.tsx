@@ -65,7 +65,7 @@ function App() {
     <Layout className="app">
       <Layout.Header className="header">
         <Link to="/experiments" className="brand">
-          ◈ Agent Control Plane
+          ◈ EvalForge
         </Link>
         <Space>
           <span className="workspace-label">评测工作台</span>

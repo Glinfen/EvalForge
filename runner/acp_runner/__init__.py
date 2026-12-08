@@ -1,1 +1,1 @@
-"""Versioned, single-attempt adapter for the reviewed PatchLoop CLI."""
+"""EvalForge runner for individual PatchLoop CLI attempts."""

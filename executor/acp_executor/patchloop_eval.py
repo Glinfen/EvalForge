@@ -1,4 +1,4 @@
-"""Bind PatchLoop's upstream one-shot benchmark driver to the frozen ACP profile."""
+"""Bind PatchLoop's upstream one-shot benchmark driver to the frozen EvalForge profile."""
 import hashlib
 import json
 import os

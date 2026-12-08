@@ -7516,8 +7516,8 @@
     }
   },
   "info": {
-    "description": "Single-host task and evaluation API. Use Authorize with a Bearer token, select registered dataset/profile IDs from the catalog, then submit with an Idempotency-Key. Poll the returned Attempt or Batch ID. Fake results are simulations, not model evaluations. Tokens are never placed in URLs or examples.",
-    "title": "Agent Control Plane",
+    "description": "Use the EvalForge API to schedule coding agent evaluations, compare results and inspect execution traces. Authenticate with a Bearer token using Authorize. Select registered dataset and profile IDs from the catalog, submit with an Idempotency-Key and poll the returned ID. Fake runs use simulated results. Keep tokens out of URLs and examples.",
+    "title": "EvalForge",
     "version": "0.4.0"
   },
   "openapi": "3.1.0",

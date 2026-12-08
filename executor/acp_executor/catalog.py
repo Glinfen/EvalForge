@@ -215,7 +215,7 @@ def configure_real(config, run, task_path, bindings=None):
                              "has_ca":bool(c.metering.ca_pem),"credential_ref":c.credential_ref}})
     elif c.agent_kind == "codex":
         # Select Harbor's exact installed adapter, not a copy or a custom runtime.
-        provider = {"name": "ACP frozen connection", "base_url": binding["base_url"],
+        provider = {"name": "EvalForge frozen connection", "base_url": binding["base_url"],
                     "env_key": c.credential_ref, "wire_api": "responses"}
         native = {"model_provider": "acp", "model_providers": {"acp": provider}}
         options = {"version": c.versions.agent, "reasoning_effort": c.model_parameters.reasoning_effort,

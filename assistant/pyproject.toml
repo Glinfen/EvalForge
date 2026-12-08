@@ -1,5 +1,6 @@
 [project]
 name = "acp-analysis-assistant"
+description = "Analyze EvalForge experiment results and draft adapters for local CLI agents."
 version = "0.5.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [

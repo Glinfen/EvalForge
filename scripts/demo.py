@@ -1,4 +1,4 @@
-"""HTTP-only task/batch client. Reads ACP_API_TOKEN from the environment."""
+"""Submit and inspect EvalForge tasks and batches over HTTP. Reads ACP_API_TOKEN from the environment."""
 from __future__ import annotations
 
 import argparse
